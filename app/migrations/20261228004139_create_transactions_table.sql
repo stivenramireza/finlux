@@ -10,17 +10,6 @@
 create type transaction_type as enum ('income', 'expense');
 create type transaction_currency as enum ('COP', 'USD');
 
--- Keep updated_at current without app logic (the Data API has none).
-create or replace function public.set_updated_at()
-returns trigger
-language plpgsql
-as $$
-begin
-  new.updated_at = now();
-  return new;
-end;
-$$;
-
 create table public.transactions (
   id          uuid primary key default gen_random_uuid(),
   -- owner = Cognito sub (text; v1 used a uuid user_id, v2 keeps the name but the
@@ -28,8 +17,9 @@ create table public.transactions (
   -- References the platform user so deleting the user cascades.
   user_id     text not null default auth.uid()
                 references auth."user"(id) on delete cascade,
-  -- Exact decimal money (never float); PostgREST serializes it as a string.
-  amount      numeric(19,4) not null check (amount > 0),
+  -- Money as an exact decimal (never float), at most 2 decimals; the Data API
+  -- serializes it as a JSON number.
+  amount      numeric(19,2) not null check (amount > 0),
   type        transaction_type not null,
   currency    transaction_currency not null,
   date        date not null,              -- calendar day, no time-of-day
@@ -41,9 +31,24 @@ create table public.transactions (
 create index idx_transactions_user_id_date on public.transactions (user_id, date desc);
 create index idx_transactions_user_id_type on public.transactions (user_id, type);
 
+-- Keep updated_at current on every UPDATE (the Data API is PostgREST, with no
+-- application layer). Own function per table; search_path pinned to '' and names
+-- schema-qualified so a caller cannot redirect name resolution
+-- (db lint: function_search_path_mutable).
+create function public.transactions_set_updated_at()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.updated_at = pg_catalog.now();
+  return new;
+end;
+$$;
+
 create trigger transactions_set_updated_at
   before update on public.transactions
-  for each row execute function public.set_updated_at();
+  for each row execute function public.transactions_set_updated_at();
 
 alter table public.transactions enable row level security;
 
