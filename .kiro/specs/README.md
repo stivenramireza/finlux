@@ -149,8 +149,32 @@ design, and tasks; there is no separate framework/overview document.
   isolation, access control, data API contract, migrations) is **delegated to the
   Tech Lead** (supported by the Solution Architect) in `design.md`/`tasks.md`.
   Depends on `amplify-auth-cognito` (which provides the user's identity).
-- `amplify-auth-cognito` — **spec 2**: Google-only Cognito (no email/password) in
-  the frontend; the JWT format the agent consumes. (Not written yet.)
+- `amplify-auth-cognito` — **spec 2**: the business rules for v2 sign-in —
+  **Google account only** (no Finlux email/password, registration, reset, or
+  password history): establishing a session, a stable per-user identity for the
+  rest of v2, first-time vs returning users, bounded session + sign-out, and the
+  brand/trust of the sign-in experience. **Requirements drafted (PM); design
+  complete and tasks written (Tech Lead, folding the Solution Architect's
+  identity review).** Key decisions: the JWT **`sub` is the canonical identity**
+  (= spec 1 `user_id = auth.uid()`), server-asserted; declarative `backend.auth`
+  (Google-only) in `app/amplify.jsonc` replacing the out-of-band `env edit`
+  config, Google secret as a backend secret var; **own branded sign-in screen +
+  SDK `auth.signIn.social` in token mode** (not the hosted page); session =
+  **7-day cookie → 15-min JWT, no refresh**, re-exchange on 401, sign-out via
+  `POST /auth/sign-out` + client discard; the Fargate agent (spec 3)
+  **forwards the JWT** (Amplify + RLS is the authority — the historical "JWKS
+  guard" is at most optional fail-fast, corrected). Tasks split **Backend
+  Engineer** (auth config/infra + token contract + preview verification) vs
+  **Frontend Engineer** (a thin functional sign-in/out harness; final branded UI
+  is spec 4). **Implemented:** Backend 1–5 done (declarative Google-only
+  `backend.auth` in `app/amplify.jsonc`, `GOOGLE_CLIENT_ID`/`_SECRET` backend
+  vars, `trustedOrigins`, `app/AUTH_CONTRACT.md`) + Frontend 7–9 done (SDK wiring
+  + a functional `/auth-harness`; lint/build/test green). Two **interactive
+  preview checks remain** (repeat-sign-in `sub` stability, sign-out cookie
+  invalidation — need a real Google login) and gate a production cutover; a
+  build-blocked auth apply was bridged via `env edit` (site build is spec 4).
+  Provides the identity that spec 1 (`amplify-data-backend`) consumes; superseded
+  v1 `user-authentication`/`password-reset`/`password-history` for v2.
 - `agent-service-strands-fargate` — **spec 3**: NestJS reduced to `POST /agent`,
   a JWKS guard, deterministic conversation reads (max 20), Strands + Bedrock, MCP
   tools as data-API clients, deployed on ECS Fargate. Depends on specs 1 and 2.

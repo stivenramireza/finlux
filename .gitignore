@@ -8,6 +8,7 @@ agent/.env.*
 app/.env
 app/.env.*
 !app/.env.example
+!app/.env.amplify.example
 
 # Build
 agent/dist

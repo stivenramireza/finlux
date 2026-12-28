@@ -1,12 +1,36 @@
 {
   "name": "finlux",
+  "backend": {
+    "auth": {
+      "emailAndPassword": { "enabled": false },
+      "socialProviders": {
+        "google": {
+          "clientId": "${env:GOOGLE_CLIENT_ID}",
+          "clientSecret": "${env:GOOGLE_CLIENT_SECRET}"
+        }
+      }
+    }
+  },
   "deploy": {
     "install": "pnpm install",
     "build": "pnpm dlx @aws-amplifygen3/adapter-nextjs",
     "output_directory": ".amplify"
   },
   "env": {
-    "preview": {},
+    "preview": {
+      "backend": {
+        "auth": {
+          "emailAndPassword": { "enabled": false },
+          "socialProviders": {
+            "google": {
+              "clientId": "${env:GOOGLE_CLIENT_ID}",
+              "clientSecret": "${env:GOOGLE_CLIENT_SECRET}"
+            }
+          },
+          "trustedOrigins": ["http://localhost:3000"]
+        }
+      }
+    },
     "production": {}
   }
 }
