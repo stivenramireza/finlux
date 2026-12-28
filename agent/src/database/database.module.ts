@@ -30,7 +30,7 @@ import { CreatePasswordHistoryTable1730000005000 } from './migrations/1730000005
         const url = configService.get<string>('DATABASE_URL');
         if (!url) {
           throw new Error(
-            'DATABASE_URL is not set. Define it in backend/.env (see .env.example).',
+            'DATABASE_URL is not set. Define it in agent/.env (see .env.example).',
           );
         }
         return {

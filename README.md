@@ -155,7 +155,7 @@ allowlist:
 
 Two independent apps in one monorepo:
 
-- **Backend** (`backend/`) — NestJS API + the agentic layer. Feature modules:
+- **Backend** (`agent/`) — NestJS API + the agentic layer. Feature modules:
   - `auth` — registration, login, JWT, route guard, `@CurrentUser`.
   - `users`, `transactions` — user-scoped persistence + the transaction REST API.
   - `chat` — conversation/message persistence and the chat endpoints.
@@ -164,7 +164,7 @@ Two independent apps in one monorepo:
     `TransactionApiClient`.
   - `crypto` — at-rest field encryption (transformer + blind index).
   - `database` — TypeORM data source, modules, migrations, transformers.
-- **Frontend** (`frontend/`) — Next.js (App Router) chat UI:
+- **Frontend** (`app/`) — Next.js (App Router) chat UI:
   - `components/chat` — chat shell, message list/bubbles, input, pending/typing
     indicator, error notice, welcome state.
   - `components/auth` — login/registration screen, logout, gated home route.
@@ -201,9 +201,9 @@ finlux/
 │   ├── specs/             # per-feature requirements → design → tasks
 │   ├── steering/          # persistent project rules & context
 │   └── skills/            # reusable procedures (migrations, dev stack, UI design)
-├── backend/               # NestJS API + agentic layer
+├── agent/               # NestJS API + agentic layer
 │   └── src/{auth,users,transactions,chat,agent,mcp,crypto,database}
-├── frontend/              # Next.js chat UI
+├── app/                 # Next.js chat UI
 │   └── src/{app,components/{chat,auth},lib/{auth,chat}}
 ├── docs/                  # assets (logo)
 └── README.md
@@ -264,27 +264,27 @@ by versioned TypeORM migrations.
 
 ### 1. Install dependencies
 ```bash
-pnpm --dir backend install
-pnpm --dir frontend install
+pnpm --dir agent install
+pnpm --dir app install
 ```
 
 ### 2. Configure environment
 Copy the examples and fill in real values (never commit `.env`):
 ```bash
-cp backend/.env.example backend/.env
-# create frontend/.env with NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
+cp agent/.env.example agent/.env
+# create app/.env with NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
 ```
 See [Configuration](#configuration) for the required keys.
 
 ### 3. Create the database schema
 ```bash
-pnpm --dir backend migration:run
+pnpm --dir agent migration:run
 ```
 
 ### 4. Run both apps (dev)
 ```bash
-pnpm --dir backend start:dev   # NestJS on http://localhost:8000
-pnpm --dir frontend dev        # Next.js on http://localhost:3000
+pnpm --dir agent start:dev   # NestJS on http://localhost:8000
+pnpm --dir app dev           # Next.js on http://localhost:3000
 ```
 Open http://localhost:3000, register, and start chatting with the agent.
 
@@ -295,7 +295,7 @@ Open http://localhost:3000, register, and start chatting with the agent.
 
 ## Configuration
 
-**Backend (`backend/.env`)** — see `backend/.env.example` for the full list:
+**Backend (`agent/.env`)** — see `agent/.env.example` for the full list:
 
 | Key | Purpose |
 |-----|---------|
@@ -312,7 +312,7 @@ Open http://localhost:3000, register, and start chatting with the agent.
 | `TRANSACTION_API_BASE_URL` | base URL the MCP tools call (the app's own `/transactions`) |
 | `AGENT_TIME_ZONE` | IANA tz for resolving "today" |
 
-**Frontend (`frontend/.env`)**:
+**Frontend (`app/.env`)**:
 
 | Key | Purpose |
 |-----|---------|
@@ -322,7 +322,7 @@ Open http://localhost:3000, register, and start chatting with the agent.
 
 ## Common commands
 
-Run per app with `pnpm --dir backend <script>` / `pnpm --dir frontend <script>`:
+Run per app with `pnpm --dir agent <script>` / `pnpm --dir app <script>`:
 
 | Script | Backend | Frontend |
 |--------|---------|----------|
@@ -338,8 +338,8 @@ Run per app with `pnpm --dir backend <script>` / `pnpm --dir frontend <script>`:
 
 ## Deployment
 
-Both apps ship as **multi-stage Docker images** (`backend/Dockerfile`,
-`frontend/Dockerfile`) targeting Railway:
+Both apps ship as **multi-stage Docker images** (`agent/Dockerfile`,
+`app/Dockerfile`) targeting Railway:
 - Pinned Node + pnpm (via corepack), build and runtime stages, non-root user.
 - Backend runtime is the compiled `dist/` + production `node_modules`
   (`node dist/main.js`); the frontend uses Next.js **standalone** output.
@@ -385,16 +385,16 @@ UI design).
 Contributions are welcome. A few conventions keep the project consistent:
 
 - Use **pnpm 12.15.0** on **Node 24.22.1** (pinned; never npm/yarn), and work
-  within `backend/` or `frontend/` as appropriate.
+  within `agent/` or `app/` as appropriate.
 - Build features the way this project does: a **spec** under `.kiro/specs/`
   (`requirements.md` → `design.md` → `tasks.md`) before implementation, and
   honor the rules in `.kiro/steering/` and the procedures in `.kiro/skills/`.
 - Before opening a pull request, make the per-app gate pass:
   ```bash
-  pnpm --dir backend lint && pnpm --dir backend format:check && pnpm --dir backend build && pnpm --dir backend test
-  pnpm --dir frontend lint && pnpm --dir frontend build
+  pnpm --dir agent lint && pnpm --dir agent format:check && pnpm --dir agent build && pnpm --dir agent test
+  pnpm --dir app lint && pnpm --dir app build
   ```
-  Run `pnpm --dir backend test:e2e` where a PostgreSQL instance is reachable.
+  Run `pnpm --dir agent test:e2e` where a PostgreSQL instance is reachable.
 - Keep commits focused and descriptive. Never commit secrets — `.env` is
   git-ignored; document new keys in the relevant `.env.example`.
 

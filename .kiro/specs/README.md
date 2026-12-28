@@ -60,7 +60,7 @@ feature with Kiro, moving through three documents in order:
   confirmed.** Frontend wiring is a separate future spec.
 - `frontend-chat-integration` — wires the Next.js chat UI (`agentic-chat-layout`)
   to the **implemented** `conversational-agent-backend` chat endpoints (verified
-  in `backend/src/chat/`), consumed through the authenticated session + shared
+  in `agent/src/chat/`), consumed through the authenticated session + shared
   API client from `frontend-auth-integration`. Makes `MessageInput` functional, renders the live
   user/agent conversation (replacing the static samples), starts a conversation
   on the first message (`POST /conversations`) and continues it
@@ -132,6 +132,32 @@ feature with Kiro, moving through three documents in order:
   intact); `HashingModule` extracted to remove the triplicated provider. Depends
   on `user-authentication`, `data-model-and-persistence`, `password-reset`
   (all implemented).
+
+### Migration to v2.0.0 (AWS Amplify Gen 3)
+Architecture reorganization v1.0.0 → v2.0.0: Amplify Gen 3 hosts the frontend and
+the data backend (Google-only Cognito + managed Postgres with RLS), while the
+agent is reduced to a stateless NestJS service on ECS Fargate (Strands Agents +
+Bedrock), consuming the Amplify data API with the user's JWT. Architecture
+decisions settled (Solution Architect + product owner). The migration is split
+into four sibling specs below — each carries its own context, requirements,
+design, and tasks; there is no separate framework/overview document.
+- `amplify-data-backend` — **spec 1 (the foundation)**: the business rules for
+  the v2 data (transactions, conversations, and messages): what is kept, per-user
+  ownership, what a user can do with their own data, and privacy + non-disclosing
+  isolation between users. No migration of v1 data. **Requirements rewritten at
+  the business level and settled (PM)** — the technical detail (schema, per-row
+  isolation, access control, data API contract, migrations) is **delegated to the
+  Tech Lead** (supported by the Solution Architect) in `design.md`/`tasks.md`.
+  Depends on `amplify-auth-cognito` (which provides the user's identity).
+- `amplify-auth-cognito` — **spec 2**: Google-only Cognito (no email/password) in
+  the frontend; the JWT format the agent consumes. (Not written yet.)
+- `agent-service-strands-fargate` — **spec 3**: NestJS reduced to `POST /agent`,
+  a JWKS guard, deterministic conversation reads (max 20), Strands + Bedrock, MCP
+  tools as data-API clients, deployed on ECS Fargate. Depends on specs 1 and 2.
+  (Not written yet.)
+- `frontend-v2-rewire` — **spec 4**: the frontend pointing at Cognito (auth), the
+  Amplify data API (data), and `/agent` (chat). Depends on specs 1, 2, and 3.
+  (Not written yet.)
 
 ### Planned (backlog, not yet written)
 - `spending-summaries-and-trends`

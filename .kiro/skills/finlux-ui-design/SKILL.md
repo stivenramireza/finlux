@@ -2,8 +2,8 @@
 name: finlux-ui-design
 description: Design and refine the Finlux agent chat UI so it stays on-brand (green accent, light/white surface) but feels warm, human, and friendly — not generic "AI-generated". Use when creating or restyling any frontend UI (chat shell, bubbles, input, welcome/empty states, auth screens, buttons, notices) in the Next.js app.
 metadata:
-  app: "@finlux/frontend (Next.js 16 App Router, React 19, Tailwind v4)"
-  tokens-source: "frontend/src/app/globals.css (single source of truth)"
+  app: "@finlux/app (Next.js 16 App Router, React 19, Tailwind v4)"
+  tokens-source: "app/src/app/globals.css (single source of truth)"
 ---
 
 # Finlux UI design — friendly, on-brand, less "AI design"
@@ -32,7 +32,7 @@ the primary surface.
   scheme. "White background" describes the light scheme; do not remove dark mode
   unless the user explicitly asks for that (it is a separate product decision).
 - **Tokens are the single source of truth.** All color comes from the CSS
-  variables in `frontend/src/app/globals.css`, consumed as Tailwind utilities
+  variables in `app/src/app/globals.css`, consumed as Tailwind utilities
   (`bg-background`, `text-foreground`, `border-brand`, `bg-brand-tint`,
   `text-brand`, `bg-surface`, `text-muted-foreground`, `ring-brand`). Do not add
   raw hex in components. If a genuinely new shade is needed, add a token in
@@ -46,7 +46,7 @@ the primary surface.
   `aria-hidden`.
 
 ## Design tokens (verified — reuse, don't reinvent)
-From `frontend/src/app/globals.css`:
+From `app/src/app/globals.css`:
 
 | Token | Light | Role |
 |-------|-------|------|
@@ -105,15 +105,15 @@ template. Concretely:
 - No removing accessibility affordances for the sake of a "cleaner" look.
 
 ## Where the UI lives (apply changes here)
-- Chat: `frontend/src/components/chat/` — `chat-shell.tsx` (outer card),
+- Chat: `app/src/components/chat/` — `chat-shell.tsx` (outer card),
   `chat-header.tsx`, `message-list.tsx`, `message-bubble.tsx`,
   `pending-bubble.tsx`, `welcome-state.tsx`, `message-input.tsx`,
   `error-notice.tsx`.
-- Auth: `frontend/src/components/auth/` — `auth-screen.tsx`, `auth-brand.tsx`,
+- Auth: `app/src/components/auth/` — `auth-screen.tsx`, `auth-brand.tsx`,
   `auth-field.tsx`, `login-form.tsx`, `register-form.tsx`, `logout-button.tsx`,
   `loading-card.tsx`.
-- Tokens: `frontend/src/app/globals.css`. Global layout/metadata:
-  `frontend/src/app/layout.tsx`, `page.tsx`.
+- Tokens: `app/src/app/globals.css`. Global layout/metadata:
+  `app/src/app/layout.tsx`, `page.tsx`.
 Reuse the existing components and their brand styling; restyle rather than
 duplicate. Auth and chat must read as one product (same tokens, radii, focus,
 brand mark).
@@ -127,11 +127,11 @@ brand mark).
    and exposing it via `@theme inline`; never hard-code hex in a component.
 4. Keep both color schemes correct (test light and dark); keep contrast AA.
 5. If this Next.js version matters for an API you touch, heed
-   `frontend/AGENTS.md` and read the relevant guide under
+   `app/AGENTS.md` and read the relevant guide under
    `node_modules/next/dist/docs/` before writing code.
 
 ## Verify (required before declaring done)
-Run from `frontend/` (pnpm, pinned; never npm/yarn):
+Run from `app/` (pnpm, pinned; never npm/yarn):
 ```bash
 pnpm lint
 pnpm format:check

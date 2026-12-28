@@ -1,7 +1,7 @@
 {
-  "name": "@finlux/backend",
+  "name": "@finlux/agent",
   "version": "0.0.1",
-  "description": "Finlux backend — API and AI agent services",
+  "description": "Finlux agent — API and AI agent services",
   "author": "",
   "private": true,
   "license": "UNLICENSED",

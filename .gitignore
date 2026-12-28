@@ -2,18 +2,18 @@
 .vscode/*
 
 # Environment variables (keep *.env.example committed)
-backend/.env
-backend/.env.*
-!backend/.env.example
-frontend/.env
-frontend/.env.*
-!frontend/.env.example
+agent/.env
+agent/.env.*
+!agent/.env.example
+app/.env
+app/.env.*
+!app/.env.example
 
 # Build
-backend/dist
-frontend/build
+agent/dist
+app/build
 
 # Node
-backend/node_modules
-frontend/node_modules
-backend/*.tsbuildinfo
+agent/node_modules
+app/node_modules
+agent/*.tsbuildinfo

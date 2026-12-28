@@ -16,8 +16,8 @@ export function getApiBaseUrl(): string {
 
   if (!raw || raw.trim().length === 0) {
     throw new Error(
-      'Missing NEXT_PUBLIC_API_BASE_URL. Set it in frontend/.env ' +
-        '(see frontend/.env.example) to the Finlux backend base URL.',
+      'Missing NEXT_PUBLIC_API_BASE_URL. Set it in app/.env ' +
+        '(see app/.env.example) to the Finlux backend base URL.',
     );
   }
 

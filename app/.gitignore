@@ -17,6 +17,9 @@
 /.next/
 /out/
 
+# amplify gen 3 (generated build output, not app state)
+/.amplify/
+
 # production
 /build
 

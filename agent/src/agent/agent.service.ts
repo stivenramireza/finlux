@@ -48,7 +48,7 @@ export class AgentService implements AgentRunner {
     );
     if (!apiKey) {
       throw new Error(
-        'GOOGLE_GENERATIVE_AI_API_KEY is not set. Define it in backend/.env (see .env.example).',
+        'GOOGLE_GENERATIVE_AI_API_KEY is not set. Define it in agent/.env (see .env.example).',
       );
     }
     const modelId =

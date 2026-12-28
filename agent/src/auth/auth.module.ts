@@ -31,7 +31,7 @@ import { PasswordResetModule } from './password-reset/password-reset.module.js';
         const secret = configService.get<string>('JWT_SECRET');
         if (!secret) {
           throw new Error(
-            'JWT_SECRET is not set. Define it in backend/.env (see .env.example).',
+            'JWT_SECRET is not set. Define it in agent/.env (see .env.example).',
           );
         }
         return {

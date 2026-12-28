@@ -1,0 +1,12 @@
+{
+  "name": "finlux",
+  "deploy": {
+    "install": "pnpm install",
+    "build": "pnpm dlx @aws-amplifygen3/adapter-nextjs",
+    "output_directory": ".amplify"
+  },
+  "env": {
+    "preview": {},
+    "production": {}
+  }
+}

@@ -2,7 +2,7 @@
  * Shared auth types and the typed error surface the forms render.
  *
  * These mirror the implemented `user-authentication` backend contract (see
- * `backend/src/auth/auth.service.ts`) and the Tech Lead's Decision A
+ * `agent/src/auth/auth.service.ts`) and the Tech Lead's Decision A
  * (status-code → error mapping, owned by the API client). The forms consume
  * `AuthError` and never inspect raw HTTP status codes.
  */

@@ -39,7 +39,7 @@ let keys: CryptoKeys | null = null;
 function decodeKey(name: string, raw: string | undefined): Buffer {
   if (!raw || raw.trim().length === 0) {
     throw new Error(
-      `${name} is not set. Define it in backend/.env (base64-encoded 32 bytes). See .env.example.`,
+      `${name} is not set. Define it in agent/.env (base64-encoded 32 bytes). See .env.example.`,
     );
   }
   let decoded: Buffer;

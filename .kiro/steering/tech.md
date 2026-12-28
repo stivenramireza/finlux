@@ -5,13 +5,14 @@
 
 ## Repository layout
 Monorepo with two applications:
-- `backend/` — API and agent services (Node.js).
-- `frontend/` — web client (Node.js build toolchain, outputs to `frontend/build`).
+- `agent/` — API and agent services (Node.js, NestJS). (Formerly `backend/`.)
+- `app/` — web client (Node.js build toolchain, outputs to `app/build`) and the
+  Amplify Gen 3 project root. (Formerly `frontend/`.)
 
 The `.gitignore` already assumes:
 - Node.js in both apps (`node_modules`).
-- Build outputs: `backend/dist`, `frontend/build`.
-- Environment files: `backend/.env`, `frontend/.env`.
+- Build outputs: `agent/dist`, `app/build`.
+- Environment files: `agent/.env`, `app/.env`.
 
 ## Pinned toolchain
 These versions are fixed for the whole monorepo. Pin them in `package.json`
@@ -45,8 +46,8 @@ Use `pnpm` for every install/run/build task. Do not mix in `npm` or `yarn`
     models through the Vercel AI SDK, so Google Gemini is a first-class provider.
   - Agents, tools, and workflows live in the backend and reason over the user's
     financial data. The agent must never move real money (see product non-goals).
-  - **Config**: the Google API key is provided via `backend/.env`
-    (e.g. `GOOGLE_GENERATIVE_AI_API_KEY`) and documented in `backend/.env.example`.
+  - **Config**: the Google API key is provided via `agent/.env`
+    (e.g. `GOOGLE_GENERATIVE_AI_API_KEY`) and documented in `agent/.env.example`.
     Reference it by key name, never commit the value.
 
 > All core stack decisions are now settled. The specific Gemini model(s) and any

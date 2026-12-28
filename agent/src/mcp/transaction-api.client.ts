@@ -100,7 +100,7 @@ export class TransactionApiClient {
       this.baseUrl = new URL(configured);
     } catch {
       throw new Error(
-        'TRANSACTION_API_BASE_URL is not a valid URL. Define it in backend/.env (see .env.example).',
+        'TRANSACTION_API_BASE_URL is not a valid URL. Define it in agent/.env (see .env.example).',
       );
     }
   }

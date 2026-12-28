@@ -7,7 +7,7 @@
  * hand-written src/app/icon.svg, using brand green only (#16a34a).
  *
  * Run from the repo root:  node scripts/generate-favicon.mjs
- * Output:  frontend/src/app/favicon.ico
+ * Output:  app/src/app/favicon.ico
  */
 import { deflateSync } from 'node:zlib';
 import { writeFileSync } from 'node:fs';
@@ -225,7 +225,7 @@ const entries = sizes.map((size) => ({ size, png: encodePNG(size, render(size)) 
 const ico = buildICO(entries);
 
 const here = dirname(fileURLToPath(import.meta.url));
-const out = join(here, '..', 'frontend', 'src', 'app', 'favicon.ico');
+const out = join(here, '..', 'app', 'src', 'app', 'favicon.ico');
 writeFileSync(out, ico);
 console.log(
   `Wrote ${out} (${ico.length} bytes, sizes: ${sizes.join('/')} px, PNG-compressed ICO).`,

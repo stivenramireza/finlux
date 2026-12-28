@@ -17,7 +17,7 @@
       { "capability": "subagent", "effect": "allow" },
       { "capability": "fs_write", "match": [".kiro/**", "README.md", "*.md"], "effect": "allow" },
       { "capability": "fs_write", "match": [".kiro/specs/**/requirements.md"], "effect": "deny" },
-      { "capability": "fs_write", "match": ["backend/**", "frontend/**"], "effect": "ask" },
+      { "capability": "fs_write", "match": ["agent/**", "app/**"], "effect": "ask" },
       { "capability": "fs_write", "match": ["**/.env", "**/*.pem", "**/*.key"], "effect": "deny" },
       { "capability": "shell", "match": ["pnpm *", "node *", "git status*", "git diff*", "git log*", "nest *", "next *", "npx *"], "effect": "allow" },
       { "capability": "shell", "match": ["rm -rf *", "sudo *", "git push --force*", "git reset --hard*"], "effect": "deny" }

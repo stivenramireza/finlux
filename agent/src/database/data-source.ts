@@ -16,7 +16,7 @@ import { CreateConversationAndMessageTables1730000003000 } from './migrations/17
 import { CreatePasswordResetTokenTable1730000004000 } from './migrations/1730000004000-CreatePasswordResetTokenTable.js';
 import { CreatePasswordHistoryTable1730000005000 } from './migrations/1730000005000-CreatePasswordHistoryTable.js';
 
-// Load variables from `backend/.env` for the standalone TypeORM CLI, which runs
+// Load variables from `agent/.env` for the standalone TypeORM CLI, which runs
 // outside the Nest application (so ConfigModule is not available here).
 loadEnv();
 
@@ -27,7 +27,7 @@ initCryptoKeys((name) => process.env[name]);
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
   throw new Error(
-    'DATABASE_URL is not set. Define it in backend/.env (see .env.example).',
+    'DATABASE_URL is not set. Define it in agent/.env (see .env.example).',
   );
 }
 

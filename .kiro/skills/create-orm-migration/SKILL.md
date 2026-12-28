@@ -1,8 +1,8 @@
 ---
 name: create-orm-migration
-description: Author, register, and verify a TypeORM database migration in the Finlux NestJS backend. Use whenever adding or changing database schema (new table, column, index, constraint, enum) in backend/src/database/migrations, or when asked to create/run/revert a migration.
+description: Author, register, and verify a TypeORM database migration in the Finlux NestJS backend. Use whenever adding or changing database schema (new table, column, index, constraint, enum) in agent/src/database/migrations, or when asked to create/run/revert a migration.
 metadata:
-  app: "@finlux/backend"
+  app: "@finlux/agent"
   stack: "NestJS + TypeORM + PostgreSQL 18.6 (ESM)"
 ---
 
@@ -12,8 +12,8 @@ The Finlux backend manages all schema changes through **versioned, hand-written
 migrations**. `synchronize` is always `false`; never rely on auto-sync. This
 skill captures the project conventions that are easy to get wrong.
 
-All commands run from `backend/` using **pnpm** (never npm/yarn). The package
-manager and Node version are pinned in `backend/package.json`.
+All commands run from `agent/` using **pnpm** (never npm/yarn). The package
+manager and Node version are pinned in `agent/package.json`.
 
 ## Non-negotiable conventions
 
@@ -43,7 +43,7 @@ manager and Node version are pinned in `backend/package.json`.
 ## Procedure
 
 ### 1. Write the migration file
-Create `backend/src/database/migrations/<timestamp>-<PascalCaseName>.ts`. The
+Create `agent/src/database/migrations/<timestamp>-<PascalCaseName>.ts`. The
 numeric `<timestamp>` prefix sets execution order — use a value strictly greater
 than the latest existing migration. Pattern:
 
@@ -71,21 +71,21 @@ direct NOT NULL add.
 TypeORM resolves migrations from explicit import arrays (not globs) for
 deterministic ESM resolution. Add the class to the `migrations: [...]` array in
 **both**:
-- `backend/src/database/data-source.ts` (standalone CLI DataSource), and
-- `backend/src/database/database.module.ts` (Nest `TypeOrmModule.forRootAsync`).
+- `agent/src/database/data-source.ts` (standalone CLI DataSource), and
+- `agent/src/database/database.module.ts` (Nest `TypeOrmModule.forRootAsync`).
 
 Keep both arrays identical and in timestamp order. Import with the `.js`
 extension. If you forget one file, the migration silently won't run in that
 context.
 
 ### 3. If you added/changed a table, update the entity too
-Entity files live under `backend/src/<feature>/entities/*.entity.ts`. Keep the
+Entity files live under `agent/src/<feature>/entities/*.entity.ts`. Keep the
 `@Entity({ name: '<plural>' })`, column `name:` mappings, relations, and
 `@Index(...)` consistent with the migration. Register new entities in the
 `entities: [...]` arrays in both `data-source.ts` and `database.module.ts`.
 
 ### 4. Verify (required before declaring done)
-Run from `backend/`:
+Run from `agent/`:
 
 ```bash
 pnpm build            # compiles; catches ESM/import mistakes
@@ -122,7 +122,7 @@ docker exec postgres psql -U postgres -d finlux -c '\dt public.*'
 - `migration:show` — list applied (`[X]`) / pending (`[ ]`).
 
 ## Guardrails
-- `backend/.env` holds `DATABASE_URL` and is git-ignored; reference it by key
+- `agent/.env` holds `DATABASE_URL` and is git-ignored; reference it by key
   name, never echo its value, never commit it.
 - Recreating the schema (`DROP SCHEMA public CASCADE`) is destructive — only do
   it on the local dev database, and confirm with the user first.
