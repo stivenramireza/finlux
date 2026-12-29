@@ -11,7 +11,7 @@ import { useChat } from '@/lib/chat/chat-provider';
 
 /** Short, in-scope conversation starters (income/expenses only). */
 const SUGGESTIONS = [
-  'Hoy gasté 20 en el almuerzo',
+  'Hoy gasté 20K en el almuerzo',
   '¿Cuánto gasté el mes pasado?',
   'Muéstrame mis gastos recientes',
 ] as const;
