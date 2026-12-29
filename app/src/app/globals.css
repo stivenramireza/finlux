@@ -11,7 +11,7 @@
 
   /* Green brand accent — single source of truth. */
   --brand: #16a34a; /* green-600 — primary accent / borders */
-  --brand-foreground: #052e16;
+  --brand-foreground: #ffffff;
   /* Low-alpha brand tint for soft fills (agent bubble, welcome mark). */
   --brand-tint: color-mix(in oklab, var(--brand) 8%, var(--background));
 }
