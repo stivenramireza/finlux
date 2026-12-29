@@ -58,3 +58,16 @@ export async function signOut(): Promise<void> {
   const backend = getAmplifyClient();
   await backend.auth.signOut();
 }
+
+/**
+ * Fresh JWT for `Authorization: Bearer`. Call it right before each request:
+ * it lasts 15 minutes. Returns null when there is no token. Never log it.
+ */
+export async function getAccessToken(): Promise<string | null> {
+  const backend = getAmplifyClient();
+  const { data, error } = await backend.auth.token();
+  if (error) {
+    throw new Error(error.message ?? "Could not get the access token.");
+  }
+  return data?.token ?? null;
+}

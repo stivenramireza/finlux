@@ -21,7 +21,7 @@ export interface AuthApiClientOptions {
   /** Backend base URL (no trailing slash). */
   baseUrl: string;
   /** Returns the current access token, or null if unauthenticated. */
-  getToken: () => string | null;
+  getToken: () => string | null | Promise<string | null>;
   /**
    * Invoked when an AUTHENTICATED request returns 401 (token expired/invalid
    * mid-session). The auth endpoints (login/register) are exempt — their 401s
@@ -55,7 +55,7 @@ export type PasswordResetOutcome =
 
 export class AuthApiClient {
   private readonly baseUrl: string;
-  private readonly getToken: () => string | null;
+  private readonly getToken: AuthApiClientOptions['getToken'];
   private readonly onUnauthorized: () => void;
 
   constructor(options: AuthApiClientOptions) {
@@ -212,7 +212,7 @@ export class AuthApiClient {
    * (Decision E). Returns the raw `Response` so callers map it as they need.
    */
   async authedFetch(path: string, init: RequestInit = {}): Promise<Response> {
-    const token = this.getToken();
+    const token = await this.getToken();
     const headers = new Headers(init.headers);
     headers.set('Content-Type', 'application/json');
     if (token) {

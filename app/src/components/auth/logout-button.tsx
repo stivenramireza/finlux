@@ -1,21 +1,14 @@
 'use client';
 
-import { signOut } from '@/lib/amplify-auth/auth';
+import { useAuth } from '@/lib/auth/auth-provider';
 
 export function LogoutButton() {
-  async function handleLogout() {
-    try {
-      await signOut();
-    } finally {
-      // Reload so the UI reflects what the server says.
-      window.location.assign('/');
-    }
-  }
+  const { logout } = useAuth();
 
   return (
     <button
       type="button"
-      onClick={handleLogout}
+      onClick={logout}
       className="border-brand/60 text-foreground hover:bg-brand-tint focus-visible:ring-brand focus-visible:ring-offset-background shrink-0 rounded-full border px-4 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
     >
       Log out
