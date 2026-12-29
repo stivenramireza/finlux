@@ -136,7 +136,7 @@ feature with Kiro, moving through three documents in order:
 ### Migration to v2.0.0 (AWS Amplify Gen 3)
 Architecture reorganization v1.0.0 → v2.0.0: Amplify Gen 3 hosts the frontend and
 the data backend (Google-only Cognito + managed Postgres with RLS), while the
-agent is reduced to a stateless NestJS service on ECS Fargate (Strands Agents +
+agent is reduced to a stateless NestJS service on AWS Lambda (Strands Agents +
 Bedrock), consuming the Amplify data API with the user's JWT. Architecture
 decisions settled (Solution Architect + product owner). The migration is split
 into four sibling specs below — each carries its own context, requirements,
@@ -161,7 +161,7 @@ design, and tasks; there is no separate framework/overview document.
   config, Google secret as a backend secret var; **own branded sign-in screen +
   SDK `auth.signIn.social` in token mode** (not the hosted page); session =
   **7-day cookie → 15-min JWT, no refresh**, re-exchange on 401, sign-out via
-  `POST /auth/sign-out` + client discard; the Fargate agent (spec 3)
+  `POST /auth/sign-out` + client discard; the agent service (spec 3)
   **forwards the JWT** (Amplify + RLS is the authority — the historical "JWKS
   guard" is at most optional fail-fast, corrected). Tasks split **Backend
   Engineer** (auth config/infra + token contract + preview verification) vs
@@ -175,10 +175,31 @@ design, and tasks; there is no separate framework/overview document.
   build-blocked auth apply was bridged via `env edit` (site build is spec 4).
   Provides the identity that spec 1 (`amplify-data-backend`) consumes; superseded
   v1 `user-authentication`/`password-reset`/`password-history` for v2.
-- `agent-service-strands-fargate` — **spec 3**: NestJS reduced to `POST /agent`,
-  a JWKS guard, deterministic conversation reads (max 20), Strands + Bedrock, MCP
-  tools as data-API clients, deployed on ECS Fargate. Depends on specs 1 and 2.
-  (Not written yet.)
+- `agent-service-strands-fargate` — **spec 3**: the business rules for the v2
+  conversational agent — an authenticated conversation that reasons **only over
+  the user's own data** and acts **on the user's behalf** (session from spec 2,
+  data from spec 1): natural-language capture with explicit confirmation,
+  automatic categorization, grounded Q&A (figures traceable, never invented,
+  currency-explicit/no FX), one-by-one + same-month duplicate check, guardrails
+  (no real-money movement, no regulated advice, injection-resistant, PII-safe),
+  and Spanish/English + currency defaults. Continues the v1
+  `conversational-agent-backend` product behavior under the v2 architecture.
+  **Requirements drafted (PM); design complete and tasks written (Tech Lead,
+  folding the Solution Architect's service architecture).** Key decisions: a
+  **stateless NestJS Lambda Web Function** running **Strands Agents + Amazon
+  Bedrock** (Claude Sonnet via a `us.` inference profile; plan-B: direct Bedrock
+  Converse via AWS SDK v3 if Strands doesn't fit); **v1-shaped conversation
+  endpoints** (`POST /conversations`, `/conversations/:id/messages`, …), stateless
+  with conversation/messages persisted **via the Data API** (not local TypeORM);
+  **MCP tools rewritten as PostgREST Data API clients** forwarding the user's JWT
+  (Layer 1 RequestContext + Layer 3 host allowlist preserved); a **JWT guard that
+  verifies offline (JWKS) as fail-fast + forwards** (Data API + RLS is the
+  authority); the v1 system-prompt + egress guardrail ported. Deltas to watch:
+  `amount` is a **number** now, `sub` is **not** a uuid, `apikey` mandatory,
+  `conversations` immutable. **100% backend** — Backend Engineer (tools, guard,
+  Strands/Bedrock, orchestration, tests) + DevOps (Web Function bootstrap +
+  endpoint + execution role `bedrock:InvokeModel` only, no Amplify IAM); the frontend wiring is
+  spec 4. Depends on specs 1 and 2 (implemented).
 - `frontend-v2-rewire` — **spec 4**: the frontend pointing at Cognito (auth), the
   Amplify data API (data), and `/agent` (chat). Depends on specs 1, 2, and 3.
   (Not written yet.)

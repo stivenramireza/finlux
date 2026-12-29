@@ -1,8 +1,8 @@
 /**
- * Port over the LLM agent so the HTTP/orchestration layer never depends on
- * Mastra/Gemini directly. The real implementation is Mastra-backed
- * (`AgentService`); tests inject a deterministic fake. The model is never
- * called in tests.
+ * Port over the LLM agent so the HTTP/orchestration layer never depends on the
+ * concrete model/SDK. The real implementation drives Amazon Bedrock Converse
+ * directly (`AgentService`); tests inject a deterministic fake. The model is
+ * never called in tests.
  */
 
 /** A chat message in the agent's wire format (assistant === the agent). */
@@ -27,10 +27,10 @@ export interface AgentRunResult {
 export interface AgentRunner {
   /**
    * Runs one agent turn for `userId` over the provided message history. Both
-   * `userId` and the caller's raw JWT `accessToken` are injected into the
-   * agent's server-side `RequestContext` so every tool is scoped to the caller
-   * and can forward the token to the transaction API; neither is ever part of
-   * any tool input the model fills (Layer 1).
+   * `userId` and the caller's raw JWT `accessToken` are captured server-side
+   * and passed to every tool (so each tool is scoped to the caller and forwards
+   * the token to the Data API); neither is ever part of any tool input the
+   * model fills (Layer 1).
    */
   runTurn(
     userId: string,

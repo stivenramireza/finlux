@@ -9,26 +9,30 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
-import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
-import { AccessToken } from '../auth/decorators/access-token.decorator.js';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
+import { CurrentUser } from '../auth/current-user.decorator.js';
+import { AccessToken } from '../auth/access-token.decorator.js';
 import { ChatService } from './chat.service.js';
 import type {
   SendMessageResult,
   StartConversationResult,
 } from './chat.service.js';
 import { ConversationService } from './conversation.service.js';
-import type { Conversation } from './conversation.entity.js';
-import type { Message } from './message.entity.js';
+import type {
+  ConversationRow,
+  MessageRow,
+} from '../data-api/transaction.types.js';
 import { StartConversationDto } from './dto/start-conversation.dto.js';
 import { SendMessageDto } from './dto/send-message.dto.js';
 
 /**
- * Authenticated conversational-agent surface. Every handler is scoped to the
- * caller's `userId` (resolved from the JWT via `@CurrentUser('userId')`, never
- * from the body/query/path) and routes through the user-scoped services. The
- * `:id` param is validated as a v4 uuid, so a malformed id is `400` before any
- * service runs; a well-formed but non-owned id is `404`.
+ * Authenticated conversational-agent surface (v2, stateless). Every handler is
+ * scoped to the caller: `@CurrentUser('userId')` gives the Cognito `sub` (for
+ * context) and `@AccessToken()` gives the raw JWT the services forward to the
+ * Data API, where RLS is the ownership authority. Ownership is never taken from
+ * the body/query/path. The `:id` param is validated as a v4 uuid (transaction/
+ * conversation ids stay uuid in v2), so a malformed id is `400` before any
+ * service runs; a well-formed but non-owned id is `404` (RLS returns `[]`).
  */
 @Controller('conversations')
 @UseGuards(JwtAuthGuard)
@@ -65,15 +69,15 @@ export class ChatController {
   }
 
   @Get()
-  findAll(@CurrentUser('userId') userId: string): Promise<Conversation[]> {
-    return this.conversationService.findAll(userId);
+  findAll(@AccessToken() accessToken: string): Promise<ConversationRow[]> {
+    return this.conversationService.findAll(accessToken);
   }
 
   @Get(':id/messages')
   listMessages(
-    @CurrentUser('userId') userId: string,
+    @AccessToken() accessToken: string,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
-  ): Promise<Message[]> {
-    return this.conversationService.listMessages(userId, id);
+  ): Promise<MessageRow[]> {
+    return this.conversationService.listMessages(id, accessToken);
   }
 }

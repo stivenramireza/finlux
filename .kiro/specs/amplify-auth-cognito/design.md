@@ -62,9 +62,9 @@ Must-verify in `preview` (see "Verification"): repeat-sign-in `sub` stability,
 and that declaring `backend.auth` reconciles the live config **without**
 recreating the pool.
 
-### Decision 2 — The Fargate agent forwards the JWT; it is NOT the auth authority
+### Decision 2 — The agent service forwards the JWT; it is NOT the auth authority
 The authorization boundary is **Amplify + RLS at the Data API**, not the agent.
-The agent (spec 3, external to Amplify on ECS Fargate) receives the user's JWT
+The agent (spec 3, external to Amplify on AWS Lambda) receives the user's JWT
 from the frontend and **forwards the same JWT** (+ `apikey`) on every `/rest/...`
 call; Amplify verifies it and applies RLS with `auth.uid() = sub`. A forged or
 expired token is rejected **by the Data API**, so the agent cannot reach anyone's
@@ -146,9 +146,9 @@ chrome. Flow:
    `Authorization: Bearer` to Data API and agent calls.
 
 **Token mode** (not cookie mode) because the two JWT-verifying consumers — the
-Amplify Data API and the **off-Amplify, cross-origin** Fargate agent — both want a
-Bearer JWT. The Next.js SSR-vs-client boundary for where the token is held/attached
-is **spec 4's** detail; the *mode* decision is fixed here.
+Amplify Data API and the **off-Amplify, cross-origin** agent service (Lambda)
+— both want a Bearer JWT. The Next.js SSR-vs-client boundary for where the token
+is held/attached is **spec 4's** detail; the *mode* decision is fixed here.
 
 ### Decision 5 — Session lifetime & sign-out (bounded, usable)
 Realizes Req 4 as **two nested bounds**: the **15-min JWT** bounds how long a

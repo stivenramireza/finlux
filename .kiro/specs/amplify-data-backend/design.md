@@ -24,7 +24,7 @@ Stand up Finlux's v2 data backend on **AWS Amplify Gen 3** (managed PostgreSQL):
 three tables — `transactions`, `conversations`, `messages` — that any user can
 operate **only over their own data**, with **per-user isolation enforced in the
 database** so the exact same data API can be consumed safely by the frontend
-(spec 4) and by the Fargate agent service (spec 3), always **on the user's
+(spec 4) and by the agent service (spec 3), always **on the user's
 behalf** (the user's Cognito JWT), never with a role that bypasses isolation.
 No v1 data is migrated; we start fresh.
 
@@ -39,7 +39,7 @@ No v1 data is migrated; we start fresh.
   Rationale: it matches how this project already reasons (v1 used versioned
   migrations), it gives the fine-grained, non-disclosing RLS and the
   message→conversation ownership inheritance we need, and it yields a stable
-  HTTP API the external Fargate agent can consume.
+  HTTP API the external agent service can consume.
 - **Isolation moves from the app layer to the database.** In v1,
   `TransactionsService` enforced ownership with `WHERE userId = …`. In v2, the
   data API is PostgREST directly over the tables (no NestJS service, no DTOs, no
@@ -211,7 +211,7 @@ hard-coded, never constructed by hand.
   `Prefer: return=representation`; a `[]` from `PATCH`/`DELETE` is **not** success
   — it is the non-disclosing "filtered everything" signal.
 - **The agent (spec 3) consumes this same API, forwarding the user's JWT.** The
-  Fargate agent receives the user's JWT from the frontend and **forwards it** on
+  agent service receives the user's JWT from the frontend and **forwards it** on
   every `/rest/...` call (`apikey` + `Authorization: Bearer <same user JWT>`), so
   all its reads/writes happen with the user's identity and RLS bounds it
   automatically. Transport is plain HTTP (PostgREST). Whether it uses the Amplify

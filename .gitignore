@@ -12,7 +12,12 @@ app/.env.*
 
 # Build
 agent/dist
+agent/dist-bundle
 app/build
+
+# Lambda deploy artifacts (temporary production/bundle trees)
+agent/.deploy-*
+agent/.bundle-*
 
 # Node
 agent/node_modules

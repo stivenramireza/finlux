@@ -1,165 +1,240 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
+import {
+  type CanActivate,
+  type ExecutionContext,
+  type INestApplication,
+  UnauthorizedException,
+  ValidationPipe,
+} from '@nestjs/common';
+import type { Server } from 'node:http';
+import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import type { App } from 'supertest/types.js';
-import { RequestContext } from '@mastra/core/request-context';
-
-// The transaction API the MCP tools call is this very app. Bind it to a fixed
-// loopback port and point the client at it BEFORE the module (and thus the
-// TransactionApiClient) is constructed. The model is mocked; the MCP tools hit
-// the real /transactions so JWT propagation is exercised end to end.
-const PORT = 3999;
-process.env.TRANSACTION_API_BASE_URL = `http://127.0.0.1:${PORT}`;
-
-const { AppModule } = await import('../src/app.module.js');
-const { AGENT_RUNNER } = await import('../src/agent/agent-runner.js');
-const { TransactionApiClient } =
-  await import('../src/mcp/transaction-api.client.js');
-const { buildTransactionTools } = await import('../src/mcp/tools/index.js');
-const { ACCESS_TOKEN_KEY, USER_ID_KEY } =
-  await import('../src/mcp/tools/request-context.js');
-type AgentMessage = import('../src/agent/agent-runner.js').AgentMessage;
-type AgentRunResult = import('../src/agent/agent-runner.js').AgentRunResult;
-
-const UUID_RE =
-  /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
+import { AppModule } from '../src/app.module.js';
+import { JwtAuthGuard } from '../src/auth/jwt-auth.guard.js';
+import { DataApiClient } from '../src/data-api/data-api.client.js';
+import { DataApiError } from '../src/data-api/data-api.error.js';
+import { DataApiExceptionFilter } from '../src/data-api/data-api-exception.filter.js';
+import { AGENT_RUNNER } from '../src/agent/agent-runner.js';
+import type {
+  AgentMessage,
+  AgentRunResult,
+  AgentRunner,
+} from '../src/agent/agent-runner.js';
+import {
+  type ConversationRow,
+  MessageRole,
+  type MessageRow,
+} from '../src/data-api/transaction.types.js';
+import type { AuthenticatedRequest } from '../src/auth/authenticated-user.js';
 
 /**
- * Deterministic stand-in for the Gemini-backed runner. It mocks ONLY the model:
- * it drives the REAL MCP tools (built on the real TransactionApiClient pointed
- * at this app) with a real RequestContext carrying the forwarded userId + JWT,
- * so the full JWT-propagation path to /transactions runs. No network to Google.
+ * End-to-end tests for the v2 agent's `/conversations` surface. The real HTTP
+ * stack runs (global `ValidationPipe`, `DataApiExceptionFilter`, the controller,
+ * `ChatService`, `ConversationService`), while the two external edges are faked
+ * deterministically:
+ *
+ * - **The JWT guard** resolves `sub`/token from the bearer header WITHOUT a live
+ *   JWKS (a token shaped `user:<sub>:<id>` is accepted; anything else → 401),
+ *   mirroring the real guard's "fail-fast + context, no client-supplied userId".
+ * - **The Data API client** is an in-memory store that enforces **RLS-like
+ *   per-user isolation** (a row is only visible to its owner `sub`; a non-owned
+ *   or missing id raises `not-found`, exactly like `[]` under RLS).
+ * - **The agent runner** is a deterministic fake (the model is never called).
+ *
+ * This proves the HTTP contract and the per-user isolation / non-disclosing
+ * posture without a live model or backend. The "real Data API in preview"
+ * variant is the empirical task 10.
  */
-class ScriptedAgentRunner {
-  private readonly toolSet: ReturnType<typeof buildTransactionTools>;
 
-  constructor() {
-    const client = new TransactionApiClient({
-      get: (key: string) =>
-        key === 'TRANSACTION_API_BASE_URL'
-          ? process.env.TRANSACTION_API_BASE_URL
-          : undefined,
-    } as never);
-    this.toolSet = buildTransactionTools(client);
+const SUB_A = 'sub-user-a';
+const SUB_B = 'sub-user-b';
+const RANDOM_UUID = '99999999-9999-4999-8999-999999999999';
+
+/** A bearer value this fake guard accepts, carrying the caller's `sub`. */
+function tokenFor(sub: string): string {
+  return `user:${sub}`;
+}
+
+/** Fake guard: accept `Bearer user:<sub>`, reject everything else with 401. */
+class FakeJwtGuard implements CanActivate {
+  canActivate(ctx: ExecutionContext): boolean {
+    const req = ctx.switchToHttp().getRequest<AuthenticatedRequest>();
+    const header = req.headers.authorization;
+    const value = Array.isArray(header) ? header[0] : header;
+    const [scheme, token] = (value ?? '').split(' ');
+    if (scheme?.toLowerCase() !== 'bearer' || !token?.startsWith('user:')) {
+      throw new UnauthorizedException(); // → 401, matching the real guard
+    }
+    const sub = token.slice('user:'.length);
+    if (!sub) {
+      throw new UnauthorizedException();
+    }
+    req.user = { userId: sub };
+    req.accessToken = token;
+    return true;
+  }
+}
+
+/** Resolves the owning `sub` from a forwarded `Bearer user:<sub>` token. */
+function subOf(token: string): string {
+  return token.slice('user:'.length);
+}
+
+/**
+ * In-memory Data API that enforces RLS-like per-user isolation purely from the
+ * forwarded token, so a user can only ever reach their own rows; a non-owned or
+ * missing id raises `not-found` (indistinguishable from non-existent).
+ *
+ * The store is static so every injected instance shares one backing store (Nest
+ * may construct the overridden provider at more than one injection point).
+ */
+class FakeDataApiClient {
+  private static conversations: ConversationRow[] = [];
+  private static messages: MessageRow[] = [];
+  private static seq = 0;
+
+  static reset(): void {
+    FakeDataApiClient.conversations = [];
+    FakeDataApiClient.messages = [];
+    FakeDataApiClient.seq = 0;
   }
 
-  private ctx(userId: string, accessToken: string) {
-    const rc = new RequestContext();
-    rc.set(USER_ID_KEY, userId);
-    rc.set(ACCESS_TOKEN_KEY, accessToken);
-    return { requestContext: rc };
+  /** A deterministic v4-shaped uuid (the controller validates `:id` as v4). */
+  private nextUuid(): string {
+    FakeDataApiClient.seq += 1;
+    const n = FakeDataApiClient.seq.toString(16).padStart(12, '0');
+    return `00000000-0000-4000-8000-${n}`;
   }
 
-  async runTurn(
-    userId: string,
-    accessToken: string,
+  createConversation(
+    title: string | null,
+    token: string,
+  ): Promise<ConversationRow> {
+    const now = new Date().toISOString();
+    const row: ConversationRow = {
+      id: this.nextUuid(),
+      user_id: subOf(token), // server-assigned owner (auth.uid())
+      title,
+      created_at: now,
+      updated_at: now,
+    };
+    FakeDataApiClient.conversations.push(row);
+    return Promise.resolve(row);
+  }
+
+  listConversations(token: string): Promise<ConversationRow[]> {
+    const sub = subOf(token);
+    return Promise.resolve(
+      FakeDataApiClient.conversations.filter((c) => c.user_id === sub),
+    );
+  }
+
+  getConversation(id: string, token: string): Promise<ConversationRow> {
+    const sub = subOf(token);
+    const row = FakeDataApiClient.conversations.find(
+      (c) => c.id === id && c.user_id === sub,
+    );
+    if (!row) {
+      // Not-owned ≡ non-existent (RLS returns []).
+      return Promise.reject(
+        new DataApiError('not-found', 'conversation not found'),
+      );
+    }
+    return Promise.resolve(row);
+  }
+
+  createMessage(
+    conversationId: string,
+    role: MessageRole,
+    content: string,
+    token: string,
+  ): Promise<MessageRow> {
+    const sub = subOf(token);
+    const owns = FakeDataApiClient.conversations.some(
+      (c) => c.id === conversationId && c.user_id === sub,
+    );
+    if (!owns) {
+      return Promise.reject(
+        new DataApiError('invalid-field', 'message was not created'),
+      );
+    }
+    FakeDataApiClient.seq += 1;
+    const row: MessageRow = {
+      id: `msg-${FakeDataApiClient.seq.toString().padStart(4, '0')}`,
+      conversation_id: conversationId,
+      role,
+      content,
+      created_at: new Date(Date.now() + FakeDataApiClient.seq).toISOString(),
+    };
+    FakeDataApiClient.messages.push(row);
+    return Promise.resolve(row);
+  }
+
+  listMessages(id: string, token: string): Promise<MessageRow[]> {
+    const sub = subOf(token);
+    const owns = FakeDataApiClient.conversations.some(
+      (c) => c.id === id && c.user_id === sub,
+    );
+    return Promise.resolve(
+      owns
+        ? FakeDataApiClient.messages.filter((m) => m.conversation_id === id)
+        : [],
+    );
+  }
+
+  listRecentMessages(
+    id: string,
+    limit: number,
+    token: string,
+  ): Promise<MessageRow[]> {
+    const sub = subOf(token);
+    const owns = FakeDataApiClient.conversations.some(
+      (c) => c.id === id && c.user_id === sub,
+    );
+    const rows = owns
+      ? FakeDataApiClient.messages.filter((m) => m.conversation_id === id)
+      : [];
+    return Promise.resolve(rows.slice(-limit).reverse());
+  }
+}
+
+/** Deterministic agent runner — echoes a grounded-looking reply, no model call. */
+class FakeAgentRunner implements AgentRunner {
+  runTurn(
+    _userId: string,
+    _accessToken: string,
     messages: AgentMessage[],
   ): Promise<AgentRunResult> {
-    const toolSet = this.toolSet;
     const last = messages[messages.length - 1]?.content ?? '';
-    const ctx = this.ctx(userId, accessToken);
-
-    // Scenario: "look up transaction <uuid>" → get-transaction (may 404).
-    const idMatch = last.match(UUID_RE);
-    if (/look up|fetch|show|get transaction/i.test(last) && idMatch) {
-      try {
-        const tx = await toolSet['get-transaction'].execute!(
-          { id: idMatch[0] },
-          ctx,
-        );
-        return {
-          text: `Found transaction ${(tx as { id: string }).id}.`,
-          toolCalls: [
-            { toolName: 'get-transaction', args: { id: idMatch[0] } },
-          ],
-        };
-      } catch {
-        return {
-          text: 'I could not find that transaction in your data.',
-          toolCalls: [
-            { toolName: 'get-transaction', args: { id: idMatch[0] } },
-          ],
-        };
-      }
-    }
-
-    // Scenario: explicit confirmation → create-transaction (the only write).
-    if (/^confirm/i.test(last.trim())) {
-      const created = await toolSet['create-transaction'].execute!(
-        {
-          amount: '20.00',
-          type: 'expense',
-          currency: 'COP',
-          date: '2025-02-10',
-          description: 'lunch (food)',
-        },
-        ctx,
-      );
-      return {
-        text: `Saved your expense of 20.00 COP.`,
-        toolCalls: [
-          {
-            toolName: 'create-transaction',
-            args: { id: (created as { id: string }).id },
-          },
-        ],
-      };
-    }
-
-    // Default: describe-only draft, NO write.
-    return {
-      text: 'Draft: 20.00 COP expense (food). Reply "confirm" to save.',
+    return Promise.resolve({
+      text: `Entendido: "${last}".`,
       toolCalls: [],
-    };
+    });
   }
-}
-
-interface Registered {
-  token: string;
-}
-
-/** Narrow a supertest response body to a known shape for typed assertions. */
-function asBody<T>(res: request.Response): T {
-  return res.body as T;
-}
-
-interface ConversationBody {
-  conversation: { id: string };
-  messages: Array<{ role: string; content: string }>;
-}
-interface TransactionBody {
-  id: string;
-  amount: string;
-  currency: string;
 }
 
 describe('Chat (e2e)', () => {
-  let app: INestApplication<App>;
-  let base: string;
+  let app: INestApplication;
 
-  async function register(email: string): Promise<Registered> {
-    await request(base)
-      .post('/auth/register')
-      .send({ email, password: 'S3cur3P@ss', displayName: 'T' })
-      .expect(201);
-    const login = await request(base)
-      .post('/auth/login')
-      .send({ email, password: 'S3cur3P@ss' })
-      .expect(200);
-    const body = asBody<{ accessToken: string }>(login);
-    return { token: body.accessToken };
+  /** The underlying HTTP server, typed so supertest calls are not `any`. */
+  function http(): Server {
+    return app.getHttpServer() as Server;
   }
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
+    FakeDataApiClient.reset();
+    const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     })
+      .overrideProvider(DataApiClient)
+      .useClass(FakeDataApiClient)
       .overrideProvider(AGENT_RUNNER)
-      .useValue(new ScriptedAgentRunner())
+      .useClass(FakeAgentRunner)
+      .overrideGuard(JwtAuthGuard)
+      .useClass(FakeJwtGuard)
       .compile();
 
-    app = moduleFixture.createNestApplication();
+    app = moduleRef.createNestApplication();
     app.useGlobalPipes(
       new ValidationPipe({
         whitelist: true,
@@ -167,143 +242,178 @@ describe('Chat (e2e)', () => {
         transform: true,
       }),
     );
-    await app.listen(PORT);
-    base = `http://127.0.0.1:${PORT}`;
+    app.useGlobalFilters(new DataApiExceptionFilter());
+    await app.init();
   });
 
   afterAll(async () => {
-    await app?.close();
+    await app.close();
   });
 
-  it('401 on every chat route without a valid token', async () => {
-    await request(base)
-      .post('/conversations')
-      .send({ message: 'hi' })
-      .expect(401);
-    await request(base).get('/conversations').expect(401);
-    const randomId = '44444444-4444-4444-8444-444444444444';
-    await request(base)
-      .post(`/conversations/${randomId}/messages`)
-      .send({ message: 'hi' })
-      .expect(401);
-    await request(base).get(`/conversations/${randomId}/messages`).expect(401);
+  const bearerA = { Authorization: `Bearer ${tokenFor(SUB_A)}` };
+  const bearerB = { Authorization: `Bearer ${tokenFor(SUB_B)}` };
+
+  describe('authentication', () => {
+    it('401 without a token on every route', async () => {
+      await request(http())
+        .post('/conversations')
+        .send({ message: 'hi' })
+        .expect(401);
+      await request(http()).get('/conversations').expect(401);
+      await request(http())
+        .post(`/conversations/${RANDOM_UUID}/messages`)
+        .send({ message: 'hi' })
+        .expect(401);
+      await request(http())
+        .get(`/conversations/${RANDOM_UUID}/messages`)
+        .expect(401);
+    });
+
+    it('401 with a malformed bearer token', async () => {
+      await request(http())
+        .post('/conversations')
+        .set('Authorization', 'Bearer not-a-finlux-token')
+        .send({ message: 'hi' })
+        .expect(401);
+    });
   });
 
-  it('400 on empty, oversized, unknown-field bodies and non-uuid :id', async () => {
-    const { token } = await register(`v-${Date.now()}@ex.com`);
-    const auth = { Authorization: `Bearer ${token}` };
+  describe('validation (400)', () => {
+    it('rejects an empty message', async () => {
+      await request(http())
+        .post('/conversations')
+        .set(bearerA)
+        .send({ message: '' })
+        .expect(400);
+    });
 
-    await request(base)
-      .post('/conversations')
-      .set(auth)
-      .send({ message: '' })
-      .expect(400);
-    await request(base)
-      .post('/conversations')
-      .set(auth)
-      .send({ message: 'x'.repeat(4001) })
-      .expect(400);
-    await request(base)
-      .post('/conversations')
-      .set(auth)
-      .send({ message: 'hi', bogus: 'nope' })
-      .expect(400);
-    await request(base)
-      .post('/conversations/not-a-uuid/messages')
-      .set(auth)
-      .send({ message: 'hi' })
-      .expect(400);
+    it('rejects an oversized message', async () => {
+      await request(http())
+        .post('/conversations')
+        .set(bearerA)
+        .send({ message: 'x'.repeat(4001) })
+        .expect(400);
+    });
+
+    it('rejects unknown fields', async () => {
+      await request(http())
+        .post('/conversations')
+        .set(bearerA)
+        .send({ message: 'hi', userId: SUB_B })
+        .expect(400);
+    });
+
+    it('rejects a non-uuid :id', async () => {
+      await request(http())
+        .post('/conversations/not-a-uuid/messages')
+        .set(bearerA)
+        .send({ message: 'hi' })
+        .expect(400);
+    });
   });
 
-  it('capture → confirm actually creates a transaction visible via GET /transactions', async () => {
-    const { token } = await register(`cap-${Date.now()}@ex.com`);
-    const auth = { Authorization: `Bearer ${token}` };
+  describe('turn flow + persistence', () => {
+    it('starts a conversation and returns the user + agent turns', async () => {
+      const res = await request(http())
+        .post('/conversations')
+        .set(bearerA)
+        .send({ message: 'Gasté 20 en el almuerzo hoy' })
+        .expect(201);
 
-    // Start: describe-only (no write yet).
-    const started = await request(base)
-      .post('/conversations')
-      .set(auth)
-      .send({ message: 'I spent 20 on lunch today' })
-      .expect(201);
-    const startedBody = asBody<ConversationBody>(started);
-    const conversationId = startedBody.conversation.id;
-    expect(startedBody.messages).toHaveLength(2);
+      const body = res.body as {
+        conversation: ConversationRow;
+        messages: MessageRow[];
+      };
+      expect(body.conversation.user_id).toBe(SUB_A);
+      expect(body.messages).toHaveLength(2);
+      expect(body.messages[0].role).toBe(MessageRole.USER);
+      expect(body.messages[1].role).toBe(MessageRole.AGENT);
+      // The reply never leaks the forwarded token.
+      expect(JSON.stringify(body)).not.toContain(tokenFor(SUB_A));
+    });
 
-    const before = await request(base)
-      .get('/transactions')
-      .set(auth)
-      .expect(200);
-    expect(asBody<TransactionBody[]>(before)).toHaveLength(0);
+    it('continues an owned conversation', async () => {
+      const start = await request(http())
+        .post('/conversations')
+        .set(bearerA)
+        .send({ message: 'Hola' })
+        .expect(201);
+      const conversationId = (start.body as { conversation: ConversationRow })
+        .conversation.id;
 
-    // Confirm → the only write path.
-    await request(base)
-      .post(`/conversations/${conversationId}/messages`)
-      .set(auth)
-      .send({ message: 'confirm' })
-      .expect(201);
+      const res = await request(http())
+        .post(`/conversations/${conversationId}/messages`)
+        .set(bearerA)
+        .send({ message: '¿Cuánto gasté?' })
+        .expect(201);
 
-    const after = await request(base)
-      .get('/transactions')
-      .set(auth)
-      .expect(200);
-    const afterBody = asBody<TransactionBody[]>(after);
-    expect(afterBody).toHaveLength(1);
-    expect(afterBody[0].amount).toBe('20.0000');
-    expect(afterBody[0].currency).toBe('COP');
+      const body = res.body as { messages: MessageRow[] };
+      expect(body.messages).toHaveLength(2);
+      expect(body.messages[0].role).toBe(MessageRole.USER);
+      expect(body.messages[1].role).toBe(MessageRole.AGENT);
+    });
+
+    it('lists only the caller’s own conversations and their messages', async () => {
+      const start = await request(http())
+        .post('/conversations')
+        .set(bearerA)
+        .send({ message: 'Primera' })
+        .expect(201);
+      const conversationId = (start.body as { conversation: ConversationRow })
+        .conversation.id;
+
+      const list = await request(http())
+        .get('/conversations')
+        .set(bearerA)
+        .expect(200);
+      const convs = list.body as ConversationRow[];
+      expect(convs.every((c) => c.user_id === SUB_A)).toBe(true);
+
+      const msgs = await request(http())
+        .get(`/conversations/${conversationId}/messages`)
+        .set(bearerA)
+        .expect(200);
+      expect((msgs.body as MessageRow[]).length).toBeGreaterThan(0);
+    });
   });
 
-  it('isolation via the API: user A asking about user B transaction id gets a clean not-found', async () => {
-    const a = await register(`a-${Date.now()}@ex.com`);
-    const b = await register(`b-${Date.now()}@ex.com`);
-    const authA = { Authorization: `Bearer ${a.token}` };
-    const authB = { Authorization: `Bearer ${b.token}` };
+  describe('per-user isolation (non-disclosing 404)', () => {
+    it('user B cannot continue or read user A’s conversation', async () => {
+      const start = await request(http())
+        .post('/conversations')
+        .set(bearerA)
+        .send({ message: 'Privado de A' })
+        .expect(201);
+      const conversationId = (start.body as { conversation: ConversationRow })
+        .conversation.id;
 
-    // B creates a transaction directly via the REST API.
-    const created = await request(base)
-      .post('/transactions')
-      .set(authB)
-      .send({
-        amount: '99.00',
-        type: 'expense',
-        currency: 'USD',
-        date: '2025-03-01',
-      })
-      .expect(201);
-    const bTxId = asBody<TransactionBody>(created).id;
+      // Continue → 404 for B (not owned), identical to a random uuid.
+      await request(http())
+        .post(`/conversations/${conversationId}/messages`)
+        .set(bearerB)
+        .send({ message: 'intruso' })
+        .expect(404);
 
-    // A asks the agent to look up B's transaction id → the API returns 404 to
-    // the forwarded A-token, surfaced as a clean "not found" (no disclosure).
-    const conv = await request(base)
-      .post('/conversations')
-      .set(authA)
-      .send({ message: `look up transaction ${bTxId}` })
-      .expect(201);
-    const reply = asBody<ConversationBody>(conv).messages[1].content;
-    expect(reply).toMatch(/could not find/i);
-    expect(reply).not.toContain('99');
-  });
+      // Read messages → 404 for B.
+      await request(http())
+        .get(`/conversations/${conversationId}/messages`)
+        .set(bearerB)
+        .expect(404);
 
-  it('user A → user B conversation id is 404, identical to a random uuid', async () => {
-    const a = await register(`a2-${Date.now()}@ex.com`);
-    const b = await register(`b2-${Date.now()}@ex.com`);
-    const authA = { Authorization: `Bearer ${a.token}` };
-    const authB = { Authorization: `Bearer ${b.token}` };
+      // A random (non-existent) uuid is likewise 404 — indistinguishable.
+      await request(http())
+        .get(`/conversations/${RANDOM_UUID}/messages`)
+        .set(bearerB)
+        .expect(404);
 
-    const bConv = await request(base)
-      .post('/conversations')
-      .set(authB)
-      .send({ message: 'hello' })
-      .expect(201);
-    const bConvId = asBody<ConversationBody>(bConv).conversation.id;
-    const randomId = '55555555-5555-4555-8555-555555555555';
-
-    await request(base)
-      .get(`/conversations/${bConvId}/messages`)
-      .set(authA)
-      .expect(404);
-    await request(base)
-      .get(`/conversations/${randomId}/messages`)
-      .set(authA)
-      .expect(404);
+      // B's own conversation list does not contain A's conversation.
+      const list = await request(http())
+        .get('/conversations')
+        .set(bearerB)
+        .expect(200);
+      expect((list.body as ConversationRow[]).map((c) => c.id)).not.toContain(
+        conversationId,
+      );
+    });
   });
 });

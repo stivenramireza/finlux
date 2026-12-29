@@ -1,197 +1,198 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { BadGatewayException } from '@nestjs/common';
-import type { ConfigService } from '@nestjs/config';
+import { BadGatewayException, UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { AgentRunner } from '../agent/agent-runner.js';
+import { DataApiError } from '../data-api/data-api.error.js';
+import {
+  type ConversationRow,
+  MessageRole,
+  type MessageRow,
+} from '../data-api/transaction.types.js';
 import { ChatService } from './chat.service.js';
 import type { ConversationService } from './conversation.service.js';
-import { MessageRole } from './message.entity.js';
-import type { Message } from './message.entity.js';
-import type { Conversation } from './conversation.entity.js';
-import type {
-  AgentMessage,
-  AgentRunResult,
-  AgentRunner,
-} from '../agent/agent-runner.js';
 
-const USER_ID = '11111111-1111-4111-8111-111111111111';
-const TOKEN = 'caller-jwt';
-const CONV_ID = '33333333-3333-4333-8333-333333333333';
+const USER_ID = 'sub-a';
+const TOKEN = 'header.payload.signature';
+const CONVERSATION_ID = '11111111-1111-4111-8111-111111111111';
 
-/**
- * A scripted AgentRunner standing in for the model. It records whether a
- * `create-transaction` tool call happened and returns canned text.
- */
-class FakeAgentRunner implements AgentRunner {
-  constructor(readonly result: AgentRunResult) {}
-  lastMessages: AgentMessage[] = [];
-  runTurn = vi.fn(
-    (
-      _userId: string,
-      _accessToken: string,
-      messages: AgentMessage[],
-    ): Promise<AgentRunResult> => {
-      this.lastMessages = messages;
-      return Promise.resolve(this.result);
-    },
-  );
-}
-
-class FailingAgentRunner implements AgentRunner {
-  runTurn = vi.fn((): Promise<AgentRunResult> => {
-    return Promise.reject(new Error('provider timeout'));
-  });
-}
-
-function makeConversationService() {
-  const saved: Message[] = [];
-  const service = {
-    createConversation: vi.fn((userId: string): Promise<Conversation> =>
-      Promise.resolve({ id: CONV_ID, userId, title: null } as Conversation),
-    ),
-    loadRecentContext: vi.fn((): Promise<Message[]> => Promise.resolve([])),
-    addMessage: vi.fn(
-      (
-        conversationId: string,
-        role: MessageRole,
-        content: string,
-      ): Promise<Message> => {
-        const row = {
-          id: `m${saved.length}`,
-          conversationId,
-          role,
-          content,
-        } as Message;
-        saved.push(row);
-        return Promise.resolve(row);
-      },
-    ),
-    touch: vi.fn((): Promise<void> => Promise.resolve()),
-    findAll: vi.fn(),
-    findOneOrFail: vi.fn(),
-    listMessages: vi.fn(),
-    savedRows: saved,
+function conversationRow(): ConversationRow {
+  return {
+    id: CONVERSATION_ID,
+    user_id: USER_ID,
+    title: null,
+    created_at: '2025-01-01T00:00:00Z',
+    updated_at: '2025-01-01T00:00:00Z',
   };
-  return service;
 }
 
-const config = {
-  get: (key: string) =>
-    key === 'AGENT_CONTEXT_MAX_MESSAGES' ? '20' : undefined,
-} as unknown as ConfigService;
+function messageRow(role: MessageRole, content: string): MessageRow {
+  return {
+    id: `${role}-${content}`,
+    conversation_id: CONVERSATION_ID,
+    role,
+    content,
+    created_at: '2025-01-01T00:00:00Z',
+  };
+}
 
-describe('ChatService capture flow', () => {
-  let conversations: ReturnType<typeof makeConversationService>;
+interface Harness {
+  service: ChatService;
+  conv: {
+    createConversation: ReturnType<typeof vi.fn>;
+    loadRecentContext: ReturnType<typeof vi.fn>;
+    addMessage: ReturnType<typeof vi.fn>;
+  };
+  runTurn: ReturnType<typeof vi.fn>;
+}
+
+function build(configValues: Record<string, string | undefined> = {}): Harness {
+  const conv = {
+    createConversation: vi.fn(),
+    loadRecentContext: vi.fn(),
+    addMessage: vi.fn(),
+  };
+  const runTurn = vi.fn();
+  const configService = {
+    get: (key: string) => configValues[key],
+  } as unknown as ConfigService;
+  const agentRunner = { runTurn } as unknown as AgentRunner;
+
+  // addMessage echoes a row so results are inspectable.
+  conv.addMessage.mockImplementation(
+    (_id, role: MessageRole, content: string) =>
+      Promise.resolve(messageRow(role, content)),
+  );
+
+  const service = new ChatService(
+    conv as unknown as ConversationService,
+    configService,
+    agentRunner,
+  );
+  return { service, conv, runTurn };
+}
+
+describe('ChatService (turn orchestration)', () => {
+  let h: Harness;
 
   beforeEach(() => {
-    conversations = makeConversationService();
+    h = build();
   });
 
-  function buildService(runner: AgentRunner): ChatService {
-    return new ChatService(
-      conversations as unknown as ConversationService,
-      config,
-      runner,
-    );
-  }
+  describe('startConversation', () => {
+    it('creates a conversation, runs the agent, and persists user + agent turns in order', async () => {
+      h.conv.createConversation.mockResolvedValue(conversationRow());
+      h.runTurn.mockResolvedValue({ text: 'agent reply', toolCalls: [] });
 
-  it('describe-only turn performs ZERO create calls and persists user+agent turns', async () => {
-    const runner = new FakeAgentRunner({
-      text: 'Here is the draft: 20.00 COP expense (food). Reply "confirm" to save.',
-      toolCalls: [], // describe-only: no create
+      const result = await h.service.startConversation(
+        USER_ID,
+        TOKEN,
+        'I spent 20 on lunch',
+        'Lunch',
+      );
+
+      expect(h.conv.createConversation).toHaveBeenCalledWith('Lunch', TOKEN);
+      // Agent ran with the new user message (no prior context on a fresh convo).
+      expect(h.runTurn).toHaveBeenCalledWith(USER_ID, TOKEN, [
+        { role: 'user', content: 'I spent 20 on lunch' },
+      ]);
+      // Both turns persisted, user first then agent.
+      const roles = (
+        h.conv.addMessage.mock.calls as [string, MessageRole, string, string][]
+      ).map((c) => c[1]);
+      expect(roles).toEqual([MessageRole.USER, MessageRole.AGENT]);
+      expect(result.conversation.id).toBe(CONVERSATION_ID);
+      expect(result.messages.map((m) => m.content)).toEqual([
+        'I spent 20 on lunch',
+        'agent reply',
+      ]);
     });
-    const service = buildService(runner);
 
-    const result = await service.startConversation(
-      USER_ID,
-      TOKEN,
-      'I spent 20 on lunch today',
-    );
-
-    // The agent ran exactly one turn.
-    expect(runner.runTurn).toHaveBeenCalledTimes(1);
-    // No create tool call was emitted.
-    expect(runner.runTurn).toHaveBeenCalledWith(
-      USER_ID,
-      TOKEN,
-      expect.any(Array),
-    );
-    const toolNames = runner.result.toolCalls.map((t) => t.toolName);
-    expect(toolNames).not.toContain('create-transaction');
-    // Both turns persisted after success.
-    expect(conversations.addMessage).toHaveBeenCalledTimes(2);
-    expect(result.messages).toHaveLength(2);
-    expect(result.messages[0].role).toBe(MessageRole.USER);
-    expect(result.messages[1].role).toBe(MessageRole.AGENT);
-  });
-
-  it('explicit confirm turn triggers exactly one create tool call', async () => {
-    const runner = new FakeAgentRunner({
-      text: 'Saved your expense of 20.00 COP (food).',
-      toolCalls: [
-        { toolName: 'create-transaction', args: { amount: '20.00' } },
-      ],
+    it('defaults the title to null when omitted', async () => {
+      h.conv.createConversation.mockResolvedValue(conversationRow());
+      h.runTurn.mockResolvedValue({ text: 'ok', toolCalls: [] });
+      await h.service.startConversation(USER_ID, TOKEN, 'hi');
+      expect(h.conv.createConversation).toHaveBeenCalledWith(null, TOKEN);
     });
-    const service = buildService(runner);
-
-    await service.sendMessage(USER_ID, TOKEN, CONV_ID, 'confirm');
-
-    const creates = runner.result.toolCalls.filter(
-      (t) => t.toolName === 'create-transaction',
-    );
-    expect(creates).toHaveLength(1);
-    expect(conversations.loadRecentContext).toHaveBeenCalledWith(
-      USER_ID,
-      CONV_ID,
-      20,
-    );
   });
 
-  it('a declining turn writes no transaction (no create tool call)', async () => {
-    const runner = new FakeAgentRunner({
-      text: 'Okay, I discarded that draft. Nothing was saved.',
-      toolCalls: [],
+  describe('sendMessage (continue)', () => {
+    it('loads last-N context (ownership checked), maps roles, runs, and persists', async () => {
+      h.conv.loadRecentContext.mockResolvedValue([
+        messageRow(MessageRole.USER, 'earlier user'),
+        messageRow(MessageRole.AGENT, 'earlier agent'),
+      ]);
+      h.runTurn.mockResolvedValue({ text: 'new reply', toolCalls: [] });
+
+      const result = await h.service.sendMessage(
+        USER_ID,
+        TOKEN,
+        CONVERSATION_ID,
+        'and today?',
+      );
+
+      // Context load is the ownership gate (default cap 20).
+      expect(h.conv.loadRecentContext).toHaveBeenCalledWith(
+        CONVERSATION_ID,
+        20,
+        TOKEN,
+      );
+      // Prior AGENT turn maps to 'assistant'; USER stays 'user'; new user appended.
+      expect(h.runTurn).toHaveBeenCalledWith(USER_ID, TOKEN, [
+        { role: 'user', content: 'earlier user' },
+        { role: 'assistant', content: 'earlier agent' },
+        { role: 'user', content: 'and today?' },
+      ]);
+      expect(result.messages.map((m) => m.content)).toEqual([
+        'and today?',
+        'new reply',
+      ]);
     });
-    const service = buildService(runner);
-    await service.sendMessage(USER_ID, TOKEN, CONV_ID, 'no, cancel it');
-    expect(
-      runner.result.toolCalls.some((t) => t.toolName === 'create-transaction'),
-    ).toBe(false);
-  });
 
-  it('a money-movement request yields a declining reply and no tool call', async () => {
-    const runner = new FakeAgentRunner({
-      text: 'I cannot move real money or make transfers. Finlux only records the data you enter.',
-      toolCalls: [],
+    it('propagates not-found from the ownership check and never runs the agent', async () => {
+      h.conv.loadRecentContext.mockRejectedValue(
+        new DataApiError('not-found', 'not found'),
+      );
+      await expect(
+        h.service.sendMessage(USER_ID, TOKEN, CONVERSATION_ID, 'hi'),
+      ).rejects.toMatchObject({ kind: 'not-found' });
+      expect(h.runTurn).not.toHaveBeenCalled();
+      expect(h.conv.addMessage).not.toHaveBeenCalled();
     });
-    const service = buildService(runner);
-    const result = await service.sendMessage(
-      USER_ID,
-      TOKEN,
-      CONV_ID,
-      'transfer 100 USD to my friend',
-    );
-    const toolCalls = runner.result.toolCalls;
-    expect(toolCalls).toHaveLength(0);
-    expect(result.messages[1].content).toMatch(/cannot move real money/i);
+
+    it('honors a configured AGENT_CONTEXT_MAX_MESSAGES', async () => {
+      const h5 = build({ AGENT_CONTEXT_MAX_MESSAGES: '5' });
+      h5.conv.loadRecentContext.mockResolvedValue([]);
+      h5.runTurn.mockResolvedValue({ text: 'r', toolCalls: [] });
+      await h5.service.sendMessage(USER_ID, TOKEN, CONVERSATION_ID, 'hi');
+      expect(h5.conv.loadRecentContext).toHaveBeenCalledWith(
+        CONVERSATION_ID,
+        5,
+        TOKEN,
+      );
+    });
   });
 
-  it('a model/provider failure persists no agent message and surfaces 502', async () => {
-    const runner = new FailingAgentRunner();
-    const service = buildService(runner);
-    await expect(
-      service.sendMessage(USER_ID, TOKEN, CONV_ID, 'anything'),
-    ).rejects.toBeInstanceOf(BadGatewayException);
-    // Nothing persisted on a failed turn.
-    expect(conversations.addMessage).not.toHaveBeenCalled();
-  });
+  describe('failure handling (nothing persisted on a failed generate)', () => {
+    it('maps a provider failure to 502 and persists nothing', async () => {
+      h.conv.createConversation.mockResolvedValue(conversationRow());
+      h.runTurn.mockRejectedValue(new Error('bedrock exploded'));
 
-  it('forwards the caller token to the agent runner (never derived from the body)', async () => {
-    const runner = new FakeAgentRunner({ text: 'ok', toolCalls: [] });
-    const service = buildService(runner);
-    await service.sendMessage(USER_ID, TOKEN, CONV_ID, 'hello');
-    expect(runner.runTurn).toHaveBeenCalledWith(
-      USER_ID,
-      TOKEN,
-      expect.any(Array),
-    );
+      await expect(
+        h.service.startConversation(USER_ID, TOKEN, 'hi'),
+      ).rejects.toBeInstanceOf(BadGatewayException);
+      expect(h.conv.addMessage).not.toHaveBeenCalled();
+    });
+
+    it('maps a mid-turn Data-API session-expired to a retriable 401, not 502', async () => {
+      h.conv.createConversation.mockResolvedValue(conversationRow());
+      h.runTurn.mockRejectedValue(
+        new DataApiError('session-expired', 'jwt expired'),
+      );
+
+      await expect(
+        h.service.startConversation(USER_ID, TOKEN, 'hi'),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(h.conv.addMessage).not.toHaveBeenCalled();
+    });
   });
 });

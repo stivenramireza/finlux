@@ -3,7 +3,7 @@
 Implementation plan. **spec 1 (the foundation)** of the v2 migration. AWS
 Amplify Gen 3 managed Postgres: three tables (`transactions`, `conversations`,
 `messages`) exposed over the PostgREST-compatible Data API, with per-user
-isolation enforced by **RLS** so the frontend (spec 4) and the Fargate agent
+isolation enforced by **RLS** so the frontend (spec 4) and the agent service
 (spec 3) consume the same API **on the user's behalf** (Cognito JWT), never with
 a role that bypasses isolation. No v1 data migrated.
 
@@ -148,7 +148,7 @@ preserved.
   DDL you paste into such a file — never `drizzle-kit push`/`migrate`,
   `prisma migrate dev`/`db push`, or TypeORM `synchronize`.
 - **Isolation is in the database (RLS), not in app code** — that is what lets the
-  external Fargate agent reuse the same API safely. All access is **on the user's
+  external agent service reuse the same API safely. All access is **on the user's
   behalf** via the forwarded JWT; `service_role` is never used for user data.
 - **Non-disclosing by construction:** not-found == not-owned (`[]` on read, 0
   rows on update/delete, generic `409` on disallowed insert). The frontend maps a

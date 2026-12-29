@@ -1,0 +1,32 @@
+{
+  "name": "@finlux/agent-infra",
+  "version": "0.0.1",
+  "description": "Finlux v2 agent service — AWS CDK infrastructure (Lambda Web Function + IAM, us-east-2)",
+  "private": true,
+  "type": "commonjs",
+  "packageManager": "pnpm@12.15.0",
+  "engines": {
+    "node": "24.22.1"
+  },
+  "bin": {
+    "agent-infra": "bin/agent-infra.ts"
+  },
+  "scripts": {
+    "synth": "cdk synth --strict",
+    "diff": "cdk diff",
+    "deploy": "cdk deploy",
+    "destroy": "cdk destroy",
+    "bootstrap": "cdk bootstrap",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "aws-cdk": "2.1152.0",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "2.279.0",
+    "constructs": "10.4.2"
+  }
+}

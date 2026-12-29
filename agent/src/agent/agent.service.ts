@@ -1,59 +1,57 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { RequestContext } from '@mastra/core/request-context';
-import type { Agent } from '@mastra/core/agent';
-import { FinluxMcpServer } from '../mcp/finlux-mcp-server.js';
-import { buildFinluxAgent } from './finlux-agent.js';
+import { DataApiClient } from '../data-api/data-api.client.js';
+import { buildTransactionTools } from './tools/index.js';
+import type { ToolSet } from './tools/tool.types.js';
+import { StrandsAgent } from './strands-agent.js';
+import { FINLUX_SYSTEM_PROMPT } from './prompts/system-prompt.js';
 import { scrubJwtLike } from './egress-guardrail.js';
-import { ACCESS_TOKEN_KEY, USER_ID_KEY } from '../mcp/tools/request-context.js';
 import type {
   AgentMessage,
   AgentRunResult,
   AgentRunner,
-  AgentToolCall,
 } from './agent-runner.js';
 
-/** Minimal view of the Mastra generate result we consume. */
-interface GenerateResultLike {
-  text?: string;
-  toolCalls?: Array<{ toolName?: string; args?: unknown; payload?: unknown }>;
-}
-
-/** Server-side RequestContext payload: the caller identity + raw JWT. */
-type FinluxRequestContext = {
-  [USER_ID_KEY]: string;
-  [ACCESS_TOKEN_KEY]: string;
-};
+const DEFAULT_MODEL_ID = 'us.amazon.nova-pro-v1:0';
+const DEFAULT_REGION = 'us-east-2';
+const DEFAULT_MAX_TOKENS = 1024;
 
 /**
- * Real, Mastra-backed {@link AgentRunner}. Builds the Gemini agent once (failing
- * fast if the API key is missing, mirroring `JwtStrategy`/`DatabaseModule`) over
- * the transaction tools registered by the in-process MCP server. Per turn, it
- * injects the caller's `userId` and raw JWT into a typed, server-side
- * `RequestContext` so every tool is scoped to the caller and forwards the JWT
- * to the transaction API (Layer 1 — never a tool input). The model is never
- * invoked in tests — tests use a fake runner instead of this service.
+ * Real, Strands-backed {@link AgentRunner}. Builds the Strands {@link Agent}
+ * once (over the v2 Data API tools), failing fast if the region/model config is
+ * missing. Per turn it builds a server-side {@link ToolContext} carrying the
+ * caller's `userId` + raw JWT and runs the agent; Strands owns the model call
+ * and the tool loop (Bedrock via `BedrockModel`). Every tool is scoped to the
+ * caller and forwards the JWT to the Data API via Strands' `invocationState`
+ * (Layer 1 — never a tool input, never logged). The model is never invoked in
+ * tests — tests use a fake runner instead of this service.
  */
 @Injectable()
 export class AgentService implements AgentRunner {
   private readonly logger = new Logger(AgentService.name);
-  private readonly agent: Agent;
+  private readonly agent: StrandsAgent;
+  private readonly tools: ToolSet;
 
   constructor(
     private readonly configService: ConfigService,
-    private readonly mcpServer: FinluxMcpServer,
+    private readonly dataApiClient: DataApiClient,
   ) {
-    const apiKey = this.configService.get<string>(
-      'GOOGLE_GENERATIVE_AI_API_KEY',
-    );
-    if (!apiKey) {
-      throw new Error(
-        'GOOGLE_GENERATIVE_AI_API_KEY is not set. Define it in agent/.env (see .env.example).',
-      );
-    }
+    const region = this.resolveRegion();
     const modelId =
-      this.configService.get<string>('AGENT_MODEL_ID') ?? 'gemini-2.5-flash';
-    this.agent = buildFinluxAgent({ apiKey, modelId }, this.mcpServer.toolSet);
+      this.configService.get<string>('AGENT_MODEL_ID') ?? DEFAULT_MODEL_ID;
+    const maxTokens = this.resolveMaxTokens();
+    const timeZone = this.configService.get<string>('AGENT_TIME_ZONE');
+
+    this.tools = buildTransactionTools(this.dataApiClient, { timeZone });
+    this.agent = new StrandsAgent(
+      {
+        region,
+        modelId,
+        maxTokens,
+        systemPrompt: FINLUX_SYSTEM_PROMPT,
+      },
+      this.tools,
+    );
   }
 
   async runTurn(
@@ -61,33 +59,44 @@ export class AgentService implements AgentRunner {
     accessToken: string,
     messages: AgentMessage[],
   ): Promise<AgentRunResult> {
-    // Both values live ONLY here, server-side; neither is a tool input, part of
-    // the prompt, or logged (Layer 1).
-    const requestContext = new RequestContext<FinluxRequestContext>();
-    requestContext.set(USER_ID_KEY, userId);
-    requestContext.set(ACCESS_TOKEN_KEY, accessToken);
-
+    // Both values live ONLY here, server-side: passed to the tools via Strands'
+    // invocationState, never a tool input, never in the prompt, never logged (Layer 1).
     try {
-      const result = (await this.agent.generate(
-        messages as Parameters<Agent['generate']>[0],
-        { requestContext },
-      )) as GenerateResultLike;
-
-      const toolCalls: AgentToolCall[] = (result.toolCalls ?? []).map((tc) => ({
-        toolName: tc.toolName ?? 'unknown',
-        args: tc.args ?? tc.payload,
-      }));
-
+      const result = await this.agent.run(messages, {
+        userId,
+        token: accessToken,
+      });
       // Egress guardrail (Layer 1): scrub any JWT-shaped substring before the
       // reply leaves the backend.
-      const text = scrubJwtLike(result.text ?? '');
-      return { text, toolCalls };
+      const text = scrubJwtLike(result.text);
+      return { text, toolCalls: result.toolCalls };
     } catch (error) {
-      // Never log message bodies, amounts, descriptions, tokens, or the key.
+      // Never log message bodies, amounts, descriptions, or tokens.
       this.logger.error(
         `Agent turn failed: ${error instanceof Error ? error.name : 'unknown error'}`,
       );
       throw error;
     }
+  }
+
+  /**
+   * Resolves the AWS region. In Lambda the runtime provides `AWS_REGION`; a
+   * configured `AWS_REGION` wins, else the single-Region default (us-east-2).
+   */
+  private resolveRegion(): string {
+    const region = this.configService.get<string>('AWS_REGION');
+    if (region && region.trim().length > 0) {
+      return region;
+    }
+    return DEFAULT_REGION;
+  }
+
+  private resolveMaxTokens(): number {
+    const configured = Number(
+      this.configService.get<string>('AGENT_MAX_TOKENS'),
+    );
+    return Number.isInteger(configured) && configured > 0
+      ? configured
+      : DEFAULT_MAX_TOKENS;
   }
 }

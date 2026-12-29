@@ -1,0 +1,14 @@
+# CDK
+cdk.out/
+*.js
+*.d.ts
+!cdk.json
+
+# dependencies
+node_modules/
+
+# local, uncommitted context overrides (may contain account-specific values)
+cdk.context.local.json
+
+# OS/editor
+.DS_Store

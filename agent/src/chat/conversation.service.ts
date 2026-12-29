@@ -1,73 +1,57 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { Conversation } from './conversation.entity.js';
-import { Message, MessageRole } from './message.entity.js';
+import { Injectable } from '@nestjs/common';
+import { DataApiClient } from '../data-api/data-api.client.js';
+import {
+  type ConversationRow,
+  type MessageRole,
+  type MessageRow,
+} from '../data-api/transaction.types.js';
 
 /**
- * User-scoped persistence for conversations and their messages. Every read and
- * write is scoped by `userId`, so one user can never reach another user's
- * conversation; a non-owned or missing id is indistinguishable from
- * non-existent (both `NotFoundException` → `404`).
+ * Conversation/message persistence for the stateless v2 agent, backed by the
+ * **v2 Data API** (PostgREST, spec 1) — NOT TypeORM. Every call forwards the
+ * caller's JWT, so RLS scopes reads/writes to the caller: one user can never
+ * reach another user's conversation, and a non-owned or missing id is
+ * indistinguishable from non-existent (the Data API returns `[]` → the client
+ * raises `not-found`).
+ *
+ * `conversations` is immutable in v2 (no `updated_at`, no touch); "most recent"
+ * orders by `created_at`.
  */
 @Injectable()
 export class ConversationService {
-  constructor(
-    @InjectRepository(Conversation)
-    private readonly conversations: Repository<Conversation>,
-    @InjectRepository(Message)
-    private readonly messages: Repository<Message>,
-  ) {}
+  constructor(private readonly dataApi: DataApiClient) {}
 
   createConversation(
-    userId: string,
-    title?: string | null,
-  ): Promise<Conversation> {
-    const conversation = this.conversations.create({
-      userId,
-      title: title ?? null,
-    });
-    return this.conversations.save(conversation);
+    title: string | null,
+    token: string,
+  ): Promise<ConversationRow> {
+    return this.dataApi.createConversation(title, token);
   }
 
-  /** Lists the caller's conversations, most recently updated first. */
-  findAll(userId: string): Promise<Conversation[]> {
-    return this.conversations.find({
-      where: { userId },
-      order: { updatedAt: 'DESC', createdAt: 'DESC' },
-    });
+  /** Lists the caller's conversations, most recently created first. */
+  findAll(token: string): Promise<ConversationRow[]> {
+    return this.dataApi.listConversations(token);
   }
 
-  async findOneOrFail(userId: string, id: string): Promise<Conversation> {
-    const conversation = await this.conversations.findOne({
-      where: { id, userId },
-    });
-    if (!conversation) {
-      throw new NotFoundException('Conversation not found');
-    }
-    return conversation;
+  /** Ownership check: raises `not-found` if the caller does not own `id`. */
+  findOneOrFail(id: string, token: string): Promise<ConversationRow> {
+    return this.dataApi.getConversation(id, token);
   }
 
-  /** Appends a message to a conversation (ownership checked by the caller). */
+  /** Appends a message to a conversation (ownership enforced by RLS). */
   addMessage(
     conversationId: string,
     role: MessageRole,
     content: string,
-  ): Promise<Message> {
-    const message = this.messages.create({ conversationId, role, content });
-    return this.messages.save(message);
+    token: string,
+  ): Promise<MessageRow> {
+    return this.dataApi.createMessage(conversationId, role, content, token);
   }
 
-  /** Lists a conversation's messages in turn order (ownership checked). */
-  async listMessages(
-    userId: string,
-    conversationId: string,
-  ): Promise<Message[]> {
-    await this.findOneOrFail(userId, conversationId);
-    return this.messages.find({
-      where: { conversationId },
-      order: { createdAt: 'ASC' },
-    });
+  /** Lists a conversation's messages in turn order (ownership checked first). */
+  async listMessages(id: string, token: string): Promise<MessageRow[]> {
+    await this.dataApi.getConversation(id, token);
+    return this.dataApi.listMessages(id, token);
   }
 
   /**
@@ -75,24 +59,12 @@ export class ConversationService {
    * returned in chronological order for use as agent context.
    */
   async loadRecentContext(
-    userId: string,
-    conversationId: string,
+    id: string,
     limit: number,
-  ): Promise<Message[]> {
-    await this.findOneOrFail(userId, conversationId);
-    const recent = await this.messages.find({
-      where: { conversationId },
-      order: { createdAt: 'DESC' },
-      take: limit,
-    });
+    token: string,
+  ): Promise<MessageRow[]> {
+    await this.dataApi.getConversation(id, token);
+    const recent = await this.dataApi.listRecentMessages(id, limit, token);
     return recent.reverse();
-  }
-
-  /** Touches `updatedAt` so a conversation sorts to the top after a new turn. */
-  async touch(conversationId: string): Promise<void> {
-    await this.conversations.update(
-      { id: conversationId },
-      { updatedAt: new Date() },
-    );
   }
 }
