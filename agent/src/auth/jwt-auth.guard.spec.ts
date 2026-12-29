@@ -16,7 +16,7 @@ vi.mock('jose', () => ({
 // Import AFTER vi.mock so the guard binds to the mocked `jose`.
 const { JwtAuthGuard } = await import('./jwt-auth.guard.js');
 
-const BASE_URL = 'https://develop-iiv4--finlux.backend.amplify.app';
+const BASE_URL = process.env.AMPLIFY_BACKEND_URL;
 
 function configService(
   overrides: Record<string, string | undefined> = {},
