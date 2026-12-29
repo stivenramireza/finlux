@@ -15,8 +15,7 @@ import {
   type MessageRow,
 } from '../data-api/transaction.types.js';
 import { ConversationService } from './conversation.service.js';
-
-const DEFAULT_CONTEXT_MAX_MESSAGES = 20;
+import { requirePositiveInt } from '../env.js';
 
 /** Result of starting a conversation: the conversation and its first turn. */
 export interface StartConversationResult {
@@ -50,13 +49,10 @@ export class ChatService {
     private readonly configService: ConfigService,
     @Inject(AGENT_RUNNER) private readonly agentRunner: AgentRunner,
   ) {
-    const configured = Number(
-      this.configService.get<string>('AGENT_CONTEXT_MAX_MESSAGES'),
+    this.contextMaxMessages = requirePositiveInt(
+      this.configService,
+      'AGENT_CONTEXT_MAX_MESSAGES',
     );
-    this.contextMaxMessages =
-      Number.isInteger(configured) && configured > 0
-        ? configured
-        : DEFAULT_CONTEXT_MAX_MESSAGES;
   }
 
   /** Starts a new conversation owned by the caller and runs the first turn. */

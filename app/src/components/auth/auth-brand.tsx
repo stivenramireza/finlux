@@ -18,13 +18,13 @@ export function AuthBrand() {
       </span>
 
       <p className="text-muted-foreground text-xs font-medium tracking-[0.18em] uppercase">
-        Welcome to Finlux
+        Te damos la bienvenida a Finlux
       </p>
 
       {/* Brand line — the accessible name / focal copy of the auth screen. */}
       <h1 className="text-foreground max-w-sm text-2xl font-semibold tracking-tight text-balance sm:text-[1.75rem]">
-        Your AI agent that brings <span className="text-brand">clarity</span> to
-        your personal finances.
+        Tu agente de IA que aporta <span className="text-brand">claridad</span> a tus
+        finanzas personales.
       </h1>
     </div>
   );

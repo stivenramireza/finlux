@@ -2,13 +2,11 @@ import type { App } from 'aws-cdk-lib';
 
 /**
  * Resolved, validated configuration for the agent-service stack. Values come
- * from CDK context (`-c key=value` or `cdk.context.json`) with a fallback to
- * environment variables, so nothing account-specific is hard-coded in the repo.
+ * from CDK context (`-c key=value` or `cdk.context.json`) or environment
+ * variables. There are no default values: a missing one fails at synth time.
  *
- * NONE of these are secrets: the Amplify publishable key is explicitly not
- * secret, and Bedrock credentials come from the execution role (never env). If a
- * real secret is ever needed, reference it by ARN from Secrets Manager / SSM
- * (see `lib/agent-service-stack.ts`), never inline here.
+ * The Gemini API key is never read here: only the NAME of the Secrets Manager
+ * secret that holds it.
  */
 export interface AgentInfraConfig {
   /** AWS account id (from CDK_DEFAULT_ACCOUNT or `-c account=`). */
@@ -21,19 +19,27 @@ export interface AgentInfraConfig {
   readonly amplifyBackendUrl: string;
   /** Amplify publishable key — sent as `apikey` on every Data API call. NOT secret. */
   readonly amplifyBackendPublishableKey: string;
-  /** Bedrock inference-profile id, e.g. `us.amazon.nova-2-lite-v1:0`. */
-  readonly agentModelId: string;
-  /** Max output tokens per Bedrock Converse call (always set — avoids throttling). */
+  /** LLM backend the agent uses. */
+  readonly agentProvider: 'bedrock' | 'gemini';
+  /** Max output tokens per model call. */
   readonly agentMaxTokens: string;
+  /** IANA time zone the agent tools use, e.g. `America/Bogota`. */
+  readonly agentTimeZone: string;
   /** Prior conversation turns passed to the agent as context. */
   readonly agentContextMaxMessages: string;
-  /** Allowed browser origin for CORS (the spec-4 frontend). */
+  /** Allowed browser origin(s) for CORS, comma-separated. */
   readonly corsOrigin: string;
+  /** Bedrock inference-profile id. Only set when the provider is bedrock. */
+  readonly bedrockModelId?: string;
+  /** Gemini model id. Only set when the provider is gemini. */
+  readonly geminiModelId?: string;
+  /** Secrets Manager secret (plain text) with the Gemini API key. */
+  readonly geminiApiKey?: string;
 
   // ---- Web Function sizing / behavior ----
   /**
    * Function timeout in seconds (3–900). Must exceed worst-case turn latency
-   * (Bedrock + tool round-trips + a cold start). Default 300.
+   * (model + tool round-trips + a cold start).
    */
   readonly timeoutSeconds: number;
   /**
@@ -57,27 +63,18 @@ export interface AgentInfraConfig {
   readonly logRetentionDays: number;
 }
 
-const PLACEHOLDER = 'REPLACE_ME';
-
-/** Reads a value from CDK context first, then process.env, then a default. */
-function read(
-  app: App,
-  key: string,
-  envVar: string,
-  fallback?: string,
-): string | undefined {
-  const fromContext = app.node.tryGetContext(key) as string | undefined;
-  return fromContext ?? process.env[envVar] ?? fallback;
+/** Reads a mandatory value from CDK context first, then process.env. */
+function read(app: App, key: string, envVar: string): string {
+  const raw = app.node.tryGetContext(key) ?? process.env[envVar];
+  const value = raw === undefined ? '' : String(raw).trim();
+  if (!value) {
+    throw new Error(`Missing config: set ${envVar} or pass -c ${key}=<value>.`);
+  }
+  return value;
 }
 
-function readNumber(
-  app: App,
-  key: string,
-  envVar: string,
-  fallback: number,
-): number {
+function readNumber(app: App, key: string, envVar: string): number {
   const raw = read(app, key, envVar);
-  if (raw === undefined) return fallback;
   const n = Number(raw);
   if (!Number.isFinite(n)) {
     throw new Error(`Config "${key}" must be a number, got "${raw}".`);
@@ -85,84 +82,65 @@ function readNumber(
   return n;
 }
 
-/**
- * Resolves and validates the stack config. Required values with no safe default
- * fail fast at synth time with a clear message, rather than deploying a broken
- * service. Placeholder values are allowed through synth (so you can review the
- * template) but will make `cdk deploy` produce an obviously-wrong service — they
- * are meant to be replaced before any deploy.
- */
+/** Only the variables of the active provider are required. */
+function readProvider(app: App, region: string) {
+  const agentProvider = read(app, 'agentProvider', 'AGENT_PROVIDER');
+  if (agentProvider === 'bedrock') {
+    if (read(app, 'bedrockRegion', 'AWS_REGION') !== region) {
+      throw new Error(`AWS_REGION must match the stack Region (${region}).`);
+    }
+    return {
+      agentProvider: 'bedrock' as const,
+      bedrockModelId: read(app, 'bedrockModelId', 'BEDROCK_MODEL_ID'),
+    };
+  }
+  if (agentProvider === 'gemini') {
+    return {
+      agentProvider: 'gemini' as const,
+      geminiModelId: read(app, 'geminiModelId', 'GEMINI_MODEL_ID'),
+      geminiApiKey: read(app, 'geminiApiKey', 'GEMINI_API_KEY'),
+    };
+  }
+  throw new Error(`Unknown AGENT_PROVIDER: ${agentProvider}`);
+}
+
+/** Resolves and validates the stack config, failing fast at synth time. */
 export function resolveConfig(app: App): AgentInfraConfig {
-  const account =
-    read(app, 'account', 'CDK_DEFAULT_ACCOUNT') ??
-    process.env.CDK_DEFAULT_ACCOUNT;
-  const region =
-    read(app, 'region', 'CDK_DEFAULT_REGION', 'us-east-2') ?? 'us-east-2';
+  const account = read(app, 'account', 'CDK_DEFAULT_ACCOUNT');
+  const region = read(app, 'region', 'CDK_DEFAULT_REGION');
 
   if (region !== 'us-east-2') {
     // The new-AWS-experience pins every regional resource to the project Region.
     // Change this guard only if your project's selected Region is not us-east-2.
-    throw new Error(
-      `Region must be us-east-2 (got "${region}"). The agent and Bedrock must ` +
-        'live in the project Region; cross-Region is not allowed.',
-    );
-  }
-  if (!account) {
-    throw new Error(
-      'AWS account id is not set. Run with active credentials (the CDK CLI sets ' +
-        'CDK_DEFAULT_ACCOUNT) or pass `-c account=<id>`.',
-    );
+    throw new Error(`Region must be us-east-2 (got "${region}").`);
   }
 
   return {
     account,
     region,
-    amplifyBackendUrl: read(
-      app,
-      'amplifyBackendUrl',
-      'AMPLIFY_BACKEND_URL',
-      PLACEHOLDER,
-    )!,
+    ...readProvider(app, region),
+    amplifyBackendUrl: read(app, 'amplifyBackendUrl', 'AMPLIFY_BACKEND_URL'),
     amplifyBackendPublishableKey: read(
       app,
       'amplifyBackendPublishableKey',
       'AMPLIFY_BACKEND_PUBLISHABLE_KEY',
-      PLACEHOLDER,
-    )!,
-    agentModelId: read(
-      app,
-      'agentModelId',
-      'AGENT_MODEL_ID',
-      'us.amazon.nova-2-lite-v1:0',
-    )!,
-    agentMaxTokens: read(app, 'agentMaxTokens', 'AGENT_MAX_TOKENS', '1024')!,
+    ),
+    agentMaxTokens: read(app, 'agentMaxTokens', 'AGENT_MAX_TOKENS'),
+    agentTimeZone: read(app, 'agentTimeZone', 'AGENT_TIME_ZONE'),
     agentContextMaxMessages: read(
       app,
       'agentContextMaxMessages',
       'AGENT_CONTEXT_MAX_MESSAGES',
-      '20',
-    )!,
-    corsOrigin: read(app, 'corsOrigin', 'CORS_ORIGIN', PLACEHOLDER)!,
-
-    timeoutSeconds: readNumber(app, 'timeoutSeconds', 'AGENT_TIMEOUT_SECONDS', 300),
+    ),
+    corsOrigin: read(app, 'corsOrigin', 'CORS_ORIGIN'),
+    timeoutSeconds: readNumber(app, 'timeoutSeconds', 'AGENT_TIMEOUT_SECONDS'),
     maxConcurrencyPerEnvironment: readNumber(
       app,
       'maxConcurrencyPerEnvironment',
       'AGENT_MAX_CONCURRENCY_PER_ENV',
-      10,
     ),
-    rateLimit: readNumber(app, 'rateLimit', 'AGENT_RATE_LIMIT', 0),
-    maxEnvironments: readNumber(app, 'maxEnvironments', 'AGENT_MAX_ENVIRONMENTS', 0),
-    logRetentionDays: readNumber(app, 'logRetentionDays', 'AGENT_LOG_RETENTION_DAYS', 30),
+    rateLimit: readNumber(app, 'rateLimit', 'AGENT_RATE_LIMIT'),
+    maxEnvironments: readNumber(app, 'maxEnvironments', 'AGENT_MAX_ENVIRONMENTS'),
+    logRetentionDays: readNumber(app, 'logRetentionDays', 'AGENT_LOG_RETENTION_DAYS'),
   };
-}
-
-/** True if any required-but-placeholder value still needs to be filled in. */
-export function hasPlaceholders(config: AgentInfraConfig): string[] {
-  const missing: string[] = [];
-  if (config.amplifyBackendUrl === PLACEHOLDER) missing.push('amplifyBackendUrl');
-  if (config.amplifyBackendPublishableKey === PLACEHOLDER)
-    missing.push('amplifyBackendPublishableKey');
-  if (config.corsOrigin === PLACEHOLDER) missing.push('corsOrigin');
-  return missing;
 }

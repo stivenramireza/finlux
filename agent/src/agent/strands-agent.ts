@@ -1,29 +1,23 @@
-import { Agent, FunctionTool, type ToolList } from '@strands-agents/sdk';
+import {
+  Agent,
+  FunctionTool,
+  type ToolList,
+} from '@strands-agents/sdk';
 import type {
   Model,
   ToolContext as StrandsToolContext,
 } from '@strands-agents/sdk';
-import { BedrockModel } from '@strands-agents/sdk/models/bedrock';
 import type { JSONValue } from '@strands-agents/sdk';
 import type { AgentMessage, AgentToolCall } from './agent-runner.js';
+import type { ModelProvider } from './model-provider.js';
 import type { ToolContext, ToolSet } from './tools/tool.types.js';
 
 /** Config needed to run the Strands-backed agent. */
 export interface StrandsAgentConfig {
-  /** AWS region (e.g. `us-east-2`). */
-  region: string;
-  /** Bedrock inference-profile id (e.g. `us.amazon.nova-pro-v1:0`). */
-  modelId: string;
-  /** Max output tokens per model call — ALWAYS set (else ThrottlingException). */
-  maxTokens: number;
+  /** LLM backend. Tests can pass `{ name, createModel: () => fakeModel }`. */
+  provider: ModelProvider;
   /** System prompt. */
   systemPrompt: string;
-  /**
-   * Test-only seam: a Strands {@link Model} to use instead of a real
-   * {@link BedrockModel}. Production never sets this (Bedrock is used); unit
-   * tests inject a scripted fake so no live Bedrock call is ever made.
-   */
-  model?: Model;
 }
 
 /**
@@ -61,8 +55,8 @@ function readToolContext(
 
 /**
  * Builds the Finlux agent on **Strands Agents** (design Decision 4): Strands
- * owns the model call and the tool loop, and Bedrock is reached through Strands'
- * `BedrockModel` — never a hand-rolled Converse loop. The agent is given ONLY
+ * owns the model call and the tool loop, and the LLM is reached through the
+ * {@link ModelProvider} (Bedrock or Gemini). The agent is given ONLY
  * the Finlux transaction tools (no built-in/vended Strands tools), so the tool
  * surface is minimal.
  *
@@ -75,26 +69,34 @@ function readToolContext(
  * tool's zod schema before the handler runs (model output is untrusted).
  */
 export class StrandsAgent {
-  private readonly agent: Agent;
+  private readonly model: Model;
+  private readonly systemPrompt: string;
+  private readonly strandsTools: ToolList;
 
   constructor(
     config: StrandsAgentConfig,
     private readonly tools: ToolSet,
   ) {
-    const model =
-      config.model ??
-      new BedrockModel({
-        modelId: config.modelId,
-        region: config.region,
-        maxTokens: config.maxTokens,
-      });
-    this.agent = new Agent({
-      model,
-      systemPrompt: config.systemPrompt,
+    // The model and tool wrappers hold no conversation state: safe to share.
+    this.model = config.provider.createModel();
+    this.systemPrompt = config.systemPrompt;
+    this.strandsTools = this.buildStrandsTools();
+  }
+
+  /**
+   * A Strands `Agent` keeps the message history between invocations, so a new
+   * one is built per turn. Sharing it would leak data across users.
+   */
+  private createAgent(): Agent {
+    return new Agent({
+      model: this.model,
+      systemPrompt: this.systemPrompt,
       // Only the Finlux transaction tools — no built-in/vended Strands tools.
-      tools: this.buildStrandsTools(),
+      tools: this.strandsTools,
       // Never print the conversation/tool activity to the console.
       printer: false,
+      // A single attempt: no Strands-level retries.
+      retryStrategy: null,
     });
   }
 
@@ -150,7 +152,7 @@ export class StrandsAgent {
       [TOOL_CALLS_KEY]: [] as AgentToolCall[],
     };
 
-    const result = await this.agent.invoke(
+    const result = await this.createAgent().invoke(
       messages.map((m) => ({
         role: m.role,
         content: [{ text: m.content }],

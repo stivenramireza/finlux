@@ -30,7 +30,7 @@ export function LoadingCard() {
           />
         </svg>
         <p role="status" className="text-muted-foreground text-sm">
-          Loading Finlux…
+          Cargando Finlux…
         </p>
       </div>
     </main>

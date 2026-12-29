@@ -28,7 +28,7 @@ export function ChatHeader({ action }: ChatHeaderProps) {
           Finlux
         </h1>
         <p className="text-muted-foreground truncate text-sm leading-relaxed">
-          Your AI agent that brings clarity to your personal finances.
+          Tu agente de IA que aporta claridad a tus finanzas personales.
         </p>
       </div>
       {action ? <div className="shrink-0">{action}</div> : null}

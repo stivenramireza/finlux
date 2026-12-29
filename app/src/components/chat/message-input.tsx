@@ -44,11 +44,11 @@ export function MessageInput() {
     >
       <div
         role="group"
-        aria-label="Message input"
+        aria-label="Entrada de mensaje"
         className="border-brand/70 focus-within:border-brand focus-within:ring-brand/30 bg-background flex items-center gap-2 rounded-full border py-1.5 pr-1.5 pl-2 transition-colors focus-within:ring-4"
       >
         <label htmlFor="chat-message" className="sr-only">
-          Message Finlux
+          Escribe a Finlux
         </label>
         <input
           id="chat-message"
@@ -57,7 +57,7 @@ export function MessageInput() {
           name="message"
           value={value}
           onChange={(event) => setValue(event.target.value)}
-          placeholder="Tell Finlux about your income and expenses…"
+          placeholder="Cuéntale a Finlux tus ingresos y gastos…"
           autoComplete="off"
           maxLength={MAX_MESSAGE_LENGTH}
           disabled={isSending}
@@ -65,7 +65,7 @@ export function MessageInput() {
         />
         <button
           type="submit"
-          aria-label="Send message"
+          aria-label="Enviar mensaje"
           disabled={isSending}
           className="bg-brand text-brand-foreground focus-visible:ring-brand focus-visible:ring-offset-background flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:opacity-60"
         >

@@ -8,21 +8,18 @@ import {
   WebFunctionCode,
   WebFunctionRuntime,
 } from 'aws-cdk-lib/aws-lambda';
-import { type AgentInfraConfig, hasPlaceholders } from './config';
+import { type AgentInfraConfig } from './config';
 import { bedrockInvokeResources } from './bedrock-arns';
 
 /**
- * Map a day count to a CloudWatch `RetentionDays` enum value. The enum's values
- * ARE the day counts, so an exact match is returned directly; anything else
- * falls back to the nearest supported retention (one month).
+ * Validate a day count against the CloudWatch `RetentionDays` enum (whose values
+ * ARE the day counts). An unsupported value fails instead of being replaced.
  */
 function toRetentionDays(days: number): logs.RetentionDays {
-  const supported = Object.values(logs.RetentionDays).filter(
-    (v): v is number => typeof v === 'number',
-  );
-  return supported.includes(days)
-    ? (days as logs.RetentionDays)
-    : logs.RetentionDays.ONE_MONTH;
+  if (!Object.values(logs.RetentionDays).includes(days)) {
+    throw new Error(`Unsupported log retention: ${days} days.`);
+  }
+  return days as logs.RetentionDays;
 }
 
 /** Props for the agent-service stack. */
@@ -46,9 +43,9 @@ export interface AgentServiceStackProps extends cdk.StackProps {
  * Resources:
  *  - `logs.LogGroup` — the function's log group with an explicit retention
  *    (the platform would otherwise create it never-expiring).
- *  - `iam.Role` execution role — the ONLY runtime IAM: `bedrock:InvokeModel`
- *    scoped to the inference profile + its underlying foundation models (no
- *    `bedrock:*`, no Amplify IAM — the Data API uses apikey + the forwarded JWT)
+ *  - `iam.Role` execution role — the ONLY runtime IAM: Bedrock invoke (when
+ *    Bedrock is the provider) scoped to the inference profile + its underlying
+ *    foundation models (no `bedrock:*`, no Amplify IAM — the Data API uses apikey + the forwarded JWT)
  *    plus the managed basic CloudWatch Logs permissions.
  *  - `WebFunction` (L2) — Node.js 24 runtime, entry point `dist/main.js`,
  *    `ApplicationManaged` auth (so the `Authorization: Bearer <JWT>` header
@@ -65,16 +62,6 @@ export class AgentServiceStack extends cdk.Stack {
     super(scope, id, props);
     const { config, codePath } = props;
 
-    // Surface unfilled placeholders as a synth-time warning (not an error, so
-    // you can still review the template before supplying real values).
-    const missing = hasPlaceholders(config);
-    if (missing.length > 0) {
-      cdk.Annotations.of(this).addWarning(
-        `Config still has placeholder values: ${missing.join(', ')}. ` +
-          'Supply them (-c key=value or env vars) before `cdk deploy`.',
-      );
-    }
-
     // ---- CloudWatch log group (explicit retention) ------------------------
     const logGroup = new logs.LogGroup(this, 'LogGroup', {
       retention: toRetentionDays(config.logRetentionDays),
@@ -82,14 +69,9 @@ export class AgentServiceStack extends cdk.Stack {
     });
 
     // ---- IAM: execution role (runtime) ------------------------------------
-    // The running function assumes this. Beyond the managed basic-execution
-    // permissions (CloudWatch Logs), its ONLY permission is InvokeModel, scoped
-    // to the configured inference profile and the foundation models it routes
-    // to (a `us.` cross-region profile needs both — see bedrock-arns.ts).
     const executionRole = new iam.Role(this, 'ExecutionRole', {
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
-      description:
-        'Finlux agent Web Function execution role - bedrock:InvokeModel only, scoped to the model.',
+      description: 'Finlux agent Web Function execution role.',
       managedPolicies: [
         iam.ManagedPolicy.fromAwsManagedPolicyName(
           'service-role/AWSLambdaBasicExecutionRole',
@@ -97,42 +79,40 @@ export class AgentServiceStack extends cdk.Stack {
       ],
     });
 
+    // ---- Provider-specific environment ------------------------------------
+    const providerEnvironment: Record<string, string> =
+      config.agentProvider === 'bedrock'
+        ? {
+            AWS_REGION: config.region,
+            BEDROCK_MODEL_ID: config.bedrockModelId!,
+          }
+        : {
+            GEMINI_MODEL_ID: config.geminiModelId!,
+            // CloudFormation dynamic reference: the key is not in the template.
+            GEMINI_API_KEY: config.geminiApiKey!
+          };
+
     // ---- Web Function ------------------------------------------------------
     const fn = new WebFunction(this, 'AgentFunction', {
       webFunctionName: 'finlux-agent',
       runtime: WebFunctionRuntime.NODEJS_24_X,
-      // The server starts on import and listens on AWS_LAMBDA_HTTP_ENDPOINT.
-      // The deployed asset is a SELF-CONTAINED webpack bundle (its `main.js`
-      // plus dynamic chunks and a commonjs `package.json`) — no node_modules.
-      // A pnpm node_modules is NOT portable to Lambda (symlinked layout breaks
-      // transitive resolution, e.g. @nestjs/common -> uid), so we bundle.
       entryPoint: 'main.js',
-      // CDK stages the bundle dir into a managed, versioned, SSE-S3 bucket and
-      // grants the Lambda service principal read on the code object. `codePath`
-      // must point at the webpack output dir (agent/dist-bundle), built with
-      // `pnpm --dir agent build && node agent/run-webpack.cjs`.
       code: WebFunctionCode.fromAssetToManagedBucket(codePath),
       role: executionRole,
-      // ApplicationManaged: Lambda does NOT authenticate and forwards the
-      // Authorization header to the app, where the JWT guard validates the
-      // Cognito bearer token. (IAM_AUTH would strip Authorization and break the
-      // HTTP + Bearer <JWT> contract specs 2/4 depend on.)
       defaultEndpointAuth: WebFunctionAuthType.APPLICATION_MANAGED,
       timeout: cdk.Duration.seconds(config.timeoutSeconds),
       maxConcurrencyPerEnvironment: config.maxConcurrencyPerEnvironment,
       logGroup,
       environment: {
-        // AWS_REGION is provided by the Lambda runtime — do NOT set it here.
         AMPLIFY_BACKEND_URL: config.amplifyBackendUrl,
         AMPLIFY_BACKEND_PUBLISHABLE_KEY: config.amplifyBackendPublishableKey,
-        AGENT_MODEL_ID: config.agentModelId,
+        AGENT_PROVIDER: config.agentProvider,
+        AGENT_TIME_ZONE: config.agentTimeZone,
         AGENT_MAX_TOKENS: config.agentMaxTokens,
         AGENT_CONTEXT_MAX_MESSAGES: config.agentContextMaxMessages,
         CORS_ORIGIN: config.corsOrigin,
+        ...providerEnvironment,
       },
-      // Home-Region endpoint with optional coarse caps (0 = leave to account
-      // quota). These protect Bedrock under bursts; they are per endpoint/
-      // Region, not per user.
       defaultEndpoint: {
         ...(config.rateLimit > 0 ? { rateLimit: config.rateLimit } : {}),
         ...(config.maxEnvironments > 0
@@ -141,16 +121,20 @@ export class AgentServiceStack extends cdk.Stack {
       },
     });
 
-    // The agent's ONLY runtime IAM need. Scoped to the model/inference-profile
-    // ARN(s) — never bedrock:*, never a wildcard resource.
-    fn.addToRolePolicy(
-      new iam.PolicyStatement({
-        sid: 'InvokeBedrockModel',
-        effect: iam.Effect.ALLOW,
-        actions: ['bedrock:InvokeModel'],
-        resources: bedrockInvokeResources(this, config.agentModelId),
-      }),
-    );
+    // Bedrock only. Strands streams by default, so it needs the streaming action too.
+    if (config.agentProvider === 'bedrock') {
+      fn.addToRolePolicy(
+        new iam.PolicyStatement({
+          sid: 'InvokeBedrockModel',
+          effect: iam.Effect.ALLOW,
+          actions: [
+            'bedrock:InvokeModel',
+            'bedrock:InvokeModelWithResponseStream',
+          ],
+          resources: bedrockInvokeResources(this, config.bedrockModelId!),
+        }),
+      );
+    }
 
     // ---- Outputs -----------------------------------------------------------
     new cdk.CfnOutput(this, 'EndpointUrl', {
@@ -164,7 +148,7 @@ export class AgentServiceStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'ExecutionRoleArn', {
       value: executionRole.roleArn,
-      description: 'Runtime role (bedrock:InvokeModel only).',
+      description: 'Runtime execution role.',
     });
   }
 }

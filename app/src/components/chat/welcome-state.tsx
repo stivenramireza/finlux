@@ -11,9 +11,9 @@ import { useChat } from '@/lib/chat/chat-provider';
 
 /** Short, in-scope conversation starters (income/expenses only). */
 const SUGGESTIONS = [
-  'I spent 20 on lunch today',
-  'How much did I spend last month?',
-  'Show my recent expenses',
+  'Hoy gasté 20 en el almuerzo',
+  '¿Cuánto gasté el mes pasado?',
+  'Muéstrame mis gastos recientes',
 ] as const;
 
 export function WelcomeState() {
@@ -33,7 +33,7 @@ export function WelcomeState() {
       </span>
 
       <p className="text-muted-foreground text-xs font-medium tracking-[0.18em] uppercase">
-        Welcome to Finlux
+        Te damos la bienvenida a Finlux
       </p>
 
       {/* Brand line — the focal point of the empty chat. */}
@@ -41,18 +41,17 @@ export function WelcomeState() {
         id="welcome-heading"
         className="text-foreground max-w-md text-2xl font-semibold tracking-tight text-balance sm:text-3xl"
       >
-        Hi! I bring <span className="text-brand">clarity</span> to your personal
-        finances.
+        ¡Hola! Aporto <span className="text-brand">claridad</span> a tus finanzas
+        personales.
       </h2>
 
       <p className="text-muted-foreground max-w-sm text-sm leading-relaxed text-pretty sm:text-base">
-        Tell me about your income and expenses in your own words, and I&apos;ll
-        give you clear answers you can trace back to the underlying data.
+        Cuéntame tus ingresos y gastos con tus palabras y te daré respuestas claras que puedes rastrear hasta los datos.
       </p>
 
       {/* Friendly conversation starters — a gentle nudge, not a requirement. */}
       <div className="mt-1 flex w-full max-w-sm flex-col items-stretch gap-2.5">
-        <p className="text-muted-foreground text-xs font-medium">Try asking</p>
+        <p className="text-muted-foreground text-xs font-medium">Prueba preguntando</p>
         <ul className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-center">
           {SUGGESTIONS.map((suggestion) => (
             <li key={suggestion}>

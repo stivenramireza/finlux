@@ -1,12 +1,9 @@
 import { type INestApplication, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module.js';
+import { requireEnv, requirePositiveInt } from './env.js';
 import { DataApiExceptionFilter } from './data-api/data-api-exception.filter.js';
-
-/** Default host/port used for local development when the Lambda Web Function
- * runtime does not provide `AWS_LAMBDA_HTTP_ENDPOINT`. */
-const DEFAULT_HOST = '127.0.0.1';
-const DEFAULT_PORT = 8000;
 
 /** A parsed `host:port` HTTP bind target. */
 interface HttpEndpoint {
@@ -18,24 +15,22 @@ interface HttpEndpoint {
  * Resolve the host and port the HTTP server must bind to.
  *
  * On a Lambda Web Function the platform supplies `AWS_LAMBDA_HTTP_ENDPOINT` in
- * `host:port` form and the server MUST listen on exactly that. Locally the var
- * is unset, so we fall back to `PORT` (kept for the documented dev setup) or
- * `127.0.0.1:8000`.
+ * `host:port` form. Elsewhere both `HOST` and `PORT` are mandatory.
  */
-export function resolveHttpEndpoint(): HttpEndpoint {
-  const raw = process.env.AWS_LAMBDA_HTTP_ENDPOINT;
+export function resolveHttpEndpoint(config: ConfigService): HttpEndpoint {
+  const raw = config.get<string>('AWS_LAMBDA_HTTP_ENDPOINT')?.trim();
   if (raw) {
     const lastColon = raw.lastIndexOf(':');
-    const host = lastColon > 0 ? raw.slice(0, lastColon) : raw;
+    const host = raw.slice(0, lastColon);
     const port = Number(raw.slice(lastColon + 1));
-    if (host && Number.isFinite(port)) {
-      return { host, port };
+    if (lastColon <= 0 || !Number.isInteger(port) || port <= 0) {
+      throw new Error('AWS_LAMBDA_HTTP_ENDPOINT must be in host:port form');
     }
+    return { host, port };
   }
-  const envPort = Number(process.env.PORT);
   return {
-    host: DEFAULT_HOST,
-    port: Number.isFinite(envPort) && envPort > 0 ? envPort : DEFAULT_PORT,
+    host: requireEnv(config, 'HOST'),
+    port: requirePositiveInt(config, 'PORT'),
   };
 }
 
@@ -59,12 +54,9 @@ export async function createApp(): Promise<INestApplication> {
   // Translate Data-API errors (not-found/invalid/session-expired/unavailable)
   // into safe, non-disclosing HTTP responses.
   app.useGlobalFilters(new DataApiExceptionFilter());
-  // CORS: allow the configured frontend origin(s) to call the API from the
-  // browser. `CORS_ORIGIN` is a comma-separated allowlist; it defaults to the
-  // local dev frontend so the documented setup works out of the box. The app
-  // uses bearer tokens in the `Authorization` header (not cookies), so
-  // credentials stay disabled and no wildcard origin is used.
-  const corsOrigin = (process.env.CORS_ORIGIN ?? 'http://localhost:3000')
+  // CORS: comma-separated allowlist of frontend origins. The app uses bearer
+  // tokens (not cookies), so credentials stay disabled.
+  const corsOrigin = requireEnv(app.get(ConfigService), 'CORS_ORIGIN')
     .split(',')
     .map((origin) => origin.trim())
     .filter((origin) => origin.length > 0);
@@ -86,7 +78,7 @@ export async function createApp(): Promise<INestApplication> {
  */
 async function startServer(): Promise<void> {
   const app = await createApp();
-  const { host, port } = resolveHttpEndpoint();
+  const { host, port } = resolveHttpEndpoint(app.get(ConfigService));
   await app.listen(port, host);
 }
 

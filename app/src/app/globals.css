@@ -10,7 +10,7 @@
   --muted-foreground: #5c5f5c;
 
   /* Green brand accent — single source of truth. */
-  --brand: #16a34a; /* green-600 — primary accent / borders (light) */
+  --brand: #16a34a; /* green-600 — primary accent / borders */
   --brand-foreground: #052e16;
   /* Low-alpha brand tint for soft fills (agent bubble, welcome mark). */
   --brand-tint: color-mix(in oklab, var(--brand) 8%, var(--background));
@@ -28,23 +28,9 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-
-    --surface: #161616;
-    --muted-foreground: #a1a3a1;
-
-    --brand: #22c55e; /* green-500 — brighter border for dark bg */
-    --brand-foreground: #dcfce7;
-    --brand-tint: color-mix(in oklab, var(--brand) 14%, var(--background));
-  }
-}
-
 html {
-  /* Make native form controls / scrollbars follow the active scheme. */
-  color-scheme: light dark;
+  /* Always light: native form controls and scrollbars too. */
+  color-scheme: light;
 }
 
 body {

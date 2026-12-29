@@ -14,15 +14,15 @@ import type { ChatError } from '@/lib/chat/chat-api';
 function errorToMessage(error: ChatError): string {
   switch (error.kind) {
     case 'validation':
-      return "That message couldn't be sent — please shorten or adjust it.";
+      return 'No se pudo enviar el mensaje. Acórtalo o ajústalo.';
     case 'not-found':
-      return "That conversation isn't available anymore — starting a new one.";
+      return 'Esa conversación ya no está disponible. Vamos a empezar una nueva.';
     case 'unavailable':
     case 'network':
-      return 'Finlux is unavailable right now. Your message was kept — try again.';
+      return 'Finlux no está disponible en este momento. Guardamos tu mensaje; inténtalo de nuevo.';
     case 'unknown':
     default:
-      return 'Something went wrong. Please try again.';
+      return 'Algo salió mal. Inténtalo de nuevo.';
   }
 }
 
@@ -61,13 +61,13 @@ export function ErrorNotice() {
             disabled={status === 'sending'}
             className="border-brand/60 text-foreground hover:bg-background focus-visible:ring-brand focus-visible:ring-offset-background rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:opacity-60"
           >
-            Retry
+            Reintentar
           </button>
         ) : null}
         <button
           type="button"
           onClick={dismissError}
-          aria-label="Dismiss"
+          aria-label="Cerrar"
           className="text-muted-foreground hover:text-foreground focus-visible:ring-brand focus-visible:ring-offset-background rounded-full p-1 transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
         >
           <svg

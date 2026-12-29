@@ -15,7 +15,7 @@ export function AuthScreen() {
       await signInWithGoogle(`${window.location.origin}/`);
     } catch {
       setIsRedirecting(false);
-      setError('Couldn’t start Google sign-in. Please try again.');
+      setError('No se pudo iniciar sesión con Google. Inténtalo de nuevo.');
     }
   }
 
@@ -32,7 +32,7 @@ export function AuthScreen() {
             aria-busy={isRedirecting}
             className="bg-brand text-brand-foreground focus-visible:ring-brand focus-visible:ring-offset-background w-full rounded-full px-5 py-2.5 text-sm font-semibold transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:opacity-70 sm:text-base"
           >
-            {isRedirecting ? 'Redirecting…' : 'Continue with Google'}
+            {isRedirecting ? 'Redirigiendo…' : 'Continuar con Google'}
           </button>
 
           <p role="alert" className="text-brand text-center text-sm font-medium">

@@ -5,6 +5,8 @@ import { buildTransactionTools } from './tools/index.js';
 import type { ToolSet } from './tools/tool.types.js';
 import { StrandsAgent } from './strands-agent.js';
 import { FINLUX_SYSTEM_PROMPT } from './prompts/system-prompt.js';
+import { requireEnv } from '../env.js';
+import { createModelProvider } from './model-provider.js';
 import { scrubJwtLike } from './egress-guardrail.js';
 import type {
   AgentMessage,
@@ -12,16 +14,12 @@ import type {
   AgentRunner,
 } from './agent-runner.js';
 
-const DEFAULT_MODEL_ID = 'us.amazon.nova-pro-v1:0';
-const DEFAULT_REGION = 'us-east-2';
-const DEFAULT_MAX_TOKENS = 1024;
-
 /**
  * Real, Strands-backed {@link AgentRunner}. Builds the Strands {@link Agent}
  * once (over the v2 Data API tools), failing fast if the region/model config is
- * missing. Per turn it builds a server-side {@link ToolContext} carrying the
+ * invalid. Per turn it builds a server-side {@link ToolContext} carrying the
  * caller's `userId` + raw JWT and runs the agent; Strands owns the model call
- * and the tool loop (Bedrock via `BedrockModel`). Every tool is scoped to the
+ * and the tool loop (Bedrock or Gemini). Every tool is scoped to the
  * caller and forwards the JWT to the Data API via Strands' `invocationState`
  * (Layer 1 — never a tool input, never logged). The model is never invoked in
  * tests — tests use a fake runner instead of this service.
@@ -36,18 +34,13 @@ export class AgentService implements AgentRunner {
     private readonly configService: ConfigService,
     private readonly dataApiClient: DataApiClient,
   ) {
-    const region = this.resolveRegion();
-    const modelId =
-      this.configService.get<string>('AGENT_MODEL_ID') ?? DEFAULT_MODEL_ID;
-    const maxTokens = this.resolveMaxTokens();
-    const timeZone = this.configService.get<string>('AGENT_TIME_ZONE');
+    const timeZone = requireEnv(this.configService, 'AGENT_TIME_ZONE');
 
     this.tools = buildTransactionTools(this.dataApiClient, { timeZone });
+    // Fails fast if the provider config is missing or unknown.
     this.agent = new StrandsAgent(
       {
-        region,
-        modelId,
-        maxTokens,
+        provider: createModelProvider(this.configService),
         systemPrompt: FINLUX_SYSTEM_PROMPT,
       },
       this.tools,
@@ -77,26 +70,5 @@ export class AgentService implements AgentRunner {
       );
       throw error;
     }
-  }
-
-  /**
-   * Resolves the AWS region. In Lambda the runtime provides `AWS_REGION`; a
-   * configured `AWS_REGION` wins, else the single-Region default (us-east-2).
-   */
-  private resolveRegion(): string {
-    const region = this.configService.get<string>('AWS_REGION');
-    if (region && region.trim().length > 0) {
-      return region;
-    }
-    return DEFAULT_REGION;
-  }
-
-  private resolveMaxTokens(): number {
-    const configured = Number(
-      this.configService.get<string>('AGENT_MAX_TOKENS'),
-    );
-    return Number.isInteger(configured) && configured > 0
-      ? configured
-      : DEFAULT_MAX_TOKENS;
   }
 }
