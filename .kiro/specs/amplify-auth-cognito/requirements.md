@@ -38,7 +38,7 @@ v2.
 - `amplify-data-backend` (spec 1, implemented) — **consumes** the identity this
   spec establishes to isolate each user's data. This spec must provide a stable
   per-user identity for that isolation to work.
-- `agent-service-strands-fargate` (spec 3) — will **consume** the user's session
+- `agent-service-strands` (spec 3) — will **consume** the user's session
   to act on the user's behalf against the data backend. This spec must produce a
   session the agent can rely on.
 - `frontend-v2-rewire` (spec 4) — will present the sign-in experience and use
@@ -211,5 +211,5 @@ business requirements are intentionally agnostic to them:
 
 Depends on: the settled v2 migration architecture. Consumed by
 `amplify-data-backend` (spec 1, implemented — needs this identity to isolate
-data), `agent-service-strands-fargate` (spec 3) and `frontend-v2-rewire`
+data), `agent-service-strands` (spec 3) and `frontend-v2-rewire`
 (spec 4).

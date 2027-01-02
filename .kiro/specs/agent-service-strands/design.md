@@ -17,9 +17,10 @@
 > **start on module import, listening on the host/port Lambda passes in
 > `AWS_LAMBDA_HTTP_ENDPOINT`** — no event handler and no adapter) and the removal
 > of platform concepts that Lambda does not have (no ALB/App Runner health probe,
-> no per-instance server management). The spec folder keeps its original name
-> (`agent-service-strands-fargate`) as a stable identifier only — the runtime is
-> **not** Fargate. This design edit is persisted on the Tech Lead's behalf (the
+> no per-instance server management). The spec was renamed from
+> `agent-service-strands-fargate` to **`agent-service-strands`** — the runtime is
+> **not** Fargate (the historical `-fargate` suffix was dropped). This design
+> edit is persisted on the Tech Lead's behalf (the
 > Tech Lead role has no write tool in this environment), mirroring the
 > password-reset/password-history convention.
 

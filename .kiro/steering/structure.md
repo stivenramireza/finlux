@@ -102,7 +102,7 @@ Build output goes to `.next/` (git-ignored). Routes, components, and API calls
 to the agent/data backend live under `src/app/`.
 
 ## Amplify Gen 3 project root & the v2 data backend (`app/`)
-The v2 migration (see the `amplify-*` and `agent-service-strands-fargate` specs)
+The v2 migration (see the `amplify-*` and `agent-service-strands` specs)
 hosts the web client on **AWS Amplify Gen 3**. In Gen 3 an app and its cloud
 backend are **one project**, defined by a single `amplify.jsonc`. For Finlux that
 file lives at **`app/amplify.jsonc`**, so **`app/` is the Amplify project

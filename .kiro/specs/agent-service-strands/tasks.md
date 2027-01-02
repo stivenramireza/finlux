@@ -21,8 +21,9 @@ Engineer**. The **Frontend Engineer does nothing here** — spec 4
 > is essentially unchanged **except** its bootstrap — it must **start on module
 > import and listen on `AWS_LAMBDA_HTTP_ENDPOINT`** instead of the long-running
 > `node dist/main.js` — a small change to task 11, plus the DevOps deploy in
-> task 12. The spec folder keeps its name (`agent-service-strands-fargate`) as a
-> stable identifier only — the runtime is **not** Fargate.
+> task 12. The spec was renamed from `agent-service-strands-fargate` to
+> **`agent-service-strands`** — the runtime is **not** Fargate (it is a Lambda
+> Web Function); the historical `-fargate` suffix was dropped.
 
 > `.kiro/specs/**` checkboxes are marked by the Tech Lead/PM (engineers are
 > read-only on specs). The agent service lives under `agent/` (the NestJS app).

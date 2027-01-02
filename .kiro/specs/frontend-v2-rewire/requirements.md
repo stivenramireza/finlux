@@ -9,7 +9,7 @@ the three prior v2 specs from the user's point of view:
 
 - **Sign-in** uses the Google-only session from `amplify-auth-cognito` (spec 2).
 - **The conversation** talks to the stateless agent service from
-  `agent-service-strands-fargate` (spec 3), which is the single component the
+  `agent-service-strands` (spec 3), which is the single component the
   frontend exchanges data with.
 - **The user's data** (transactions, conversations, messages) lives in the v2
   data backend from `amplify-data-backend` (spec 1) — but the **frontend never
@@ -39,7 +39,7 @@ the three prior v2 specs from the user's point of view:
 ## Dependencies and relationships
 - `amplify-auth-cognito` (spec 2, implemented) — provides Google sign-in, the
   session/token model, and sign-out that this frontend drives.
-- `agent-service-strands-fargate` (spec 3, implemented) — provides the
+- `agent-service-strands` (spec 3, implemented) — provides the
   `/conversations` HTTP surface this frontend consumes with the bearer token.
 - `amplify-data-backend` (spec 1, implemented) — holds the user's data; reached
   **by the agent**, not by this frontend.

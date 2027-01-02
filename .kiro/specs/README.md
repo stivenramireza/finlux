@@ -175,7 +175,7 @@ design, and tasks; there is no separate framework/overview document.
   build-blocked auth apply was bridged via `env edit` (site build is spec 4).
   Provides the identity that spec 1 (`amplify-data-backend`) consumes; superseded
   v1 `user-authentication`/`password-reset`/`password-history` for v2.
-- `agent-service-strands-fargate` — **spec 3**: the business rules for the v2
+- `agent-service-strands` — **spec 3**: the business rules for the v2
   conversational agent — an authenticated conversation that reasons **only over
   the user's own data** and acts **on the user's behalf** (session from spec 2,
   data from spec 1): natural-language capture with explicit confirmation,

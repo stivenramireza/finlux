@@ -1,6 +1,6 @@
 # Finlux v2 agent — infrastructure (AWS CDK)
 
-Infrastructure-as-code for **task 12** of the `agent-service-strands-fargate`
+Infrastructure-as-code for **task 12** of the `agent-service-strands`
 spec: the v2 agent service as an **AWS Lambda Web Function** (Decision 5). The
 NestJS HTTP server runs on Lambda directly — no adapter, no container, no API
 Gateway. `agent/src/main.ts` starts the server on import and listens on the

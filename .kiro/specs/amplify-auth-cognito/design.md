@@ -253,4 +253,4 @@ use of the session (spec 3); the final branded frontend + app-wide session wirin
 
 Depends on: the settled v2 architecture; produces the identity that
 `amplify-data-backend` (spec 1, implemented) consumes. Consumed by
-`agent-service-strands-fargate` (spec 3) and `frontend-v2-rewire` (spec 4).
+`agent-service-strands` (spec 3) and `frontend-v2-rewire` (spec 4).

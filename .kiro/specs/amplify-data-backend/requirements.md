@@ -9,7 +9,7 @@ be able to do with it.
 The v2 migration is organized as four sibling specs, each carrying its own
 context, requirements, design, and tasks (there is no separate umbrella/overview
 document): `amplify-data-backend` (this one — the data), `amplify-auth-cognito`
-(spec 2 — sign-in), `agent-service-strands-fargate` (spec 3 — the agent), and
+(spec 2 — sign-in), `agent-service-strands` (spec 3 — the agent), and
 `frontend-v2-rewire` (spec 4 — the frontend). The settled v2 architecture
 decisions are recorded in each spec's own design where they apply.
 
@@ -68,7 +68,7 @@ In scope (business rules):
 Out of scope (other specs / non-goals / technical decisions):
 - **Sign-in / user identity** → spec 2 (`amplify-auth-cognito`).
 - **The agent service** (reasoning, tools, deployment) → spec 3
-  (`agent-service-strands-fargate`).
+  (`agent-service-strands`).
 - **Re-wiring the frontend** → spec 4 (`frontend-v2-rewire`).
 - **Migrating v1 production data**: the 1.0.0 data is discarded; we start fresh.
 - **The technical how**: concrete schema, types, per-row isolation mechanism,
@@ -234,5 +234,5 @@ deliberately leaves open) include, at minimum:
 - Tasks (`tasks.md`): **pending — delegated to the Tech Lead**, after the design.
 
 Depends on: `amplify-auth-cognito` (spec 2 — provides the user's identity). It is
-the foundation of `agent-service-strands-fargate` (spec 3) and
+the foundation of `agent-service-strands` (spec 3) and
 `frontend-v2-rewire` (spec 4).

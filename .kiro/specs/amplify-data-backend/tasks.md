@@ -169,5 +169,5 @@ preserved.
   the as-written plan. The site build is deferred to spec 4.
 
 Depends on: `amplify-auth-cognito` (spec 2).
-Foundation of `agent-service-strands-fargate` (spec 3) and `frontend-v2-rewire`
+Foundation of `agent-service-strands` (spec 3) and `frontend-v2-rewire`
 (spec 4).

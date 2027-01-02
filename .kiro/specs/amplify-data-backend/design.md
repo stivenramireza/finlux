@@ -355,5 +355,5 @@ movement or bank connection (product non-goal).
   cloud `preview`/`develop` branch.
 
 Depends on: `amplify-auth-cognito` (spec 2 — provides the user identity /
-`auth.uid()`). Foundation of `agent-service-strands-fargate` (spec 3) and
+`auth.uid()`). Foundation of `agent-service-strands` (spec 3) and
 `frontend-v2-rewire` (spec 4).

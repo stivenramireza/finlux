@@ -405,7 +405,7 @@ Each feature moves through `requirements.md` → `design.md` → `tasks.md`.
 |------|------------------|
 | `amplify-data-backend` | the v2 data (transactions/conversations/messages) in managed Postgres with owner-only RLS over the Data API |
 | `amplify-auth-cognito` | Google-only sign-in; the JWT `sub` as the canonical identity; 7-day cookie → 15-min JWT |
-| `agent-service-strands-fargate` | the stateless agent on a Lambda Web Function (Strands + Bedrock), tools as Data API clients forwarding the JWT |
+| `agent-service-strands` | the stateless agent on a Lambda Web Function (Strands + Bedrock), tools as Data API clients forwarding the JWT |
 | `frontend-v2-rewire` | the web client wired to Google sign-in + the agent `/conversations`; v1 auth code removed (as-built) |
 
 **v1 (superseded; kept as history):** `data-model-and-persistence`,

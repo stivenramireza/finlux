@@ -8,7 +8,7 @@ import { resolveConfig } from '../lib/config';
 /**
  * CDK app entrypoint for the Finlux v2 agent service infrastructure.
  *
- * Deploys (design Decision 5, spec `agent-service-strands-fargate`, runtime =
+ * Deploys (design Decision 5, spec `agent-service-strands`, runtime =
  * AWS Lambda Web Function):
  *   - the function's CloudWatch log group with an explicit retention,
  *   - an execution role carrying ONLY `bedrock:InvokeModel` scoped to the model
@@ -48,7 +48,7 @@ new AgentServiceStack(app, 'FinluxAgentService', {
     Project: 'finlux',
     Component: 'agent-service',
     ManagedBy: 'cdk',
-    Spec: 'agent-service-strands-fargate',
+    Spec: 'agent-service-strands',
   },
 });
 
