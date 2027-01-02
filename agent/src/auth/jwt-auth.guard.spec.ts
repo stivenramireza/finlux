@@ -16,7 +16,9 @@ vi.mock('jose', () => ({
 // Import AFTER vi.mock so the guard binds to the mocked `jose`.
 const { JwtAuthGuard } = await import('./jwt-auth.guard.js');
 
-const BASE_URL = process.env.AMPLIFY_BACKEND_URL;
+// A fixed backend URL so the guard (and issuer/JWKS derivation) is testable
+// without any ambient environment variable.
+const BASE_URL = 'https://backend.example.amplify.app';
 
 function configService(
   overrides: Record<string, string | undefined> = {},

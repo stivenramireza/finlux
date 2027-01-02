@@ -4,7 +4,7 @@
  * Google sign-in, session/token read, and sign-out over the Amplify client SDK.
  * Functional harness only — see client.ts. Never logs the JWT or secrets.
  */
-import { getAmplifyClient } from "./client";
+import { getAmplifyClient } from './client';
 
 export interface HarnessSession {
   /** Canonical Finlux user id (JWT `sub` = Data API `auth.uid()`). */
@@ -23,11 +23,11 @@ export interface HarnessSession {
 export async function signInWithGoogle(callbackURL: string): Promise<void> {
   const backend = getAmplifyClient();
   const { data, error } = await backend.auth.signIn.social({
-    provider: "google",
+    provider: 'google',
     callbackURL,
   });
   if (error) {
-    throw new Error(error.message ?? "Could not start Google sign-in.");
+    throw new Error(error.message ?? 'Could not start Google sign-in.');
   }
   // The SDK returns the provider authorize URL; send the browser there.
   const url = (data as { url?: string } | null)?.url;
@@ -67,7 +67,7 @@ export async function getAccessToken(): Promise<string | null> {
   const backend = getAmplifyClient();
   const { data, error } = await backend.auth.token();
   if (error) {
-    throw new Error(error.message ?? "Could not get the access token.");
+    throw new Error(error.message ?? 'Could not get the access token.');
   }
   return data?.token ?? null;
 }

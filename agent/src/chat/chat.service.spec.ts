@@ -52,8 +52,15 @@ function build(configValues: Record<string, string | undefined> = {}): Harness {
     addMessage: vi.fn(),
   };
   const runTurn = vi.fn();
+  // ChatService reads AGENT_CONTEXT_MAX_MESSAGES at construction (via
+  // requirePositiveInt); default it to 20 so tests that don't override it get
+  // the production default cap. Individual tests can override any key.
+  const values: Record<string, string | undefined> = {
+    AGENT_CONTEXT_MAX_MESSAGES: '20',
+    ...configValues,
+  };
   const configService = {
-    get: (key: string) => configValues[key],
+    get: (key: string) => values[key],
   } as unknown as ConfigService;
   const agentRunner = { runTurn } as unknown as AgentRunner;
 

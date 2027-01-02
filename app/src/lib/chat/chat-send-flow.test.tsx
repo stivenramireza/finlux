@@ -48,7 +48,7 @@ function renderChat() {
 }
 
 async function type(text: string) {
-  const input = screen.getByLabelText('Message Finlux');
+  const input = screen.getByLabelText('Escribe a Finlux');
   await userEvent.type(input, text);
   return input;
 }
@@ -78,7 +78,7 @@ describe('chat send flow', () => {
 
     renderChat();
     await type('hello');
-    await userEvent.click(screen.getByLabelText('Send message'));
+    await userEvent.click(screen.getByLabelText('Enviar mensaje'));
 
     await waitFor(() => {
       expect(screen.getByText('hi there')).toBeInTheDocument();
@@ -111,13 +111,13 @@ describe('chat send flow', () => {
 
     renderChat();
     await type('one');
-    await userEvent.click(screen.getByLabelText('Send message'));
+    await userEvent.click(screen.getByLabelText('Enviar mensaje'));
     await waitFor(() =>
       expect(screen.getByText('reply one')).toBeInTheDocument(),
     );
 
     await type('two');
-    await userEvent.click(screen.getByLabelText('Send message'));
+    await userEvent.click(screen.getByLabelText('Enviar mensaje'));
     await waitFor(() =>
       expect(screen.getByText('reply two')).toBeInTheDocument(),
     );
@@ -132,14 +132,14 @@ describe('chat send flow', () => {
   it('empty / whitespace-only input sends no request', async () => {
     renderChat();
     await type('   ');
-    await userEvent.click(screen.getByLabelText('Send message'));
+    await userEvent.click(screen.getByLabelText('Enviar mensaje'));
     expect(authedFetch).not.toHaveBeenCalled();
   });
 
   it('over-limit input is rejected client-side with no request', async () => {
     renderChat();
     // Bypass the maxLength attribute by setting the value directly, then submit.
-    const input = screen.getByLabelText('Message Finlux') as HTMLInputElement;
+    const input = screen.getByLabelText('Escribe a Finlux') as HTMLInputElement;
     const longText = 'a'.repeat(4001);
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(
@@ -155,7 +155,7 @@ describe('chat send flow', () => {
 
     expect(authedFetch).not.toHaveBeenCalled();
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      /couldn't be sent/i,
+      /no se pudo enviar/i,
     );
   });
 
@@ -167,13 +167,13 @@ describe('chat send flow', () => {
 
     renderChat();
     await type('hi');
-    const sendButton = screen.getByLabelText('Send message');
+    const sendButton = screen.getByLabelText('Enviar mensaje');
     await userEvent.click(sendButton);
 
     // Mid-flight: button + input disabled, pending bubble shown.
     expect(sendButton).toBeDisabled();
-    expect(screen.getByLabelText('Message Finlux')).toBeDisabled();
-    expect(screen.getByText('Finlux is thinking…')).toBeInTheDocument();
+    expect(screen.getByLabelText('Escribe a Finlux')).toBeDisabled();
+    expect(screen.getByText('Finlux está pensando…')).toBeInTheDocument();
 
     // A repeat click does not trigger a second request.
     await userEvent.click(sendButton);
@@ -212,15 +212,15 @@ describe('chat send flow', () => {
 
     renderChat();
     await type('hi');
-    await userEvent.click(screen.getByLabelText('Send message'));
+    await userEvent.click(screen.getByLabelText('Enviar mensaje'));
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/unavailable/i);
+    expect(alert).toHaveTextContent(/no está disponible/i);
     // No fabricated agent reply; optimistic user bubble removed on failure.
     expect(screen.queryByText('hi')).not.toBeInTheDocument();
 
     // Retry resends the preserved text.
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
     await waitFor(() =>
       expect(screen.getByText('recovered')).toBeInTheDocument(),
     );
@@ -232,11 +232,13 @@ describe('chat send flow', () => {
 
     renderChat();
     await type('hi');
-    await userEvent.click(screen.getByLabelText('Send message'));
+    await userEvent.click(screen.getByLabelText('Enviar mensaje'));
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/unavailable/i);
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(alert).toHaveTextContent(/no está disponible/i);
+    expect(
+      screen.getByRole('button', { name: 'Reintentar' }),
+    ).toBeInTheDocument();
   });
 
   it('401 aborts the turn silently (global handler owns it; no chat error)', async () => {
@@ -244,10 +246,10 @@ describe('chat send flow', () => {
 
     renderChat();
     await type('hi');
-    await userEvent.click(screen.getByLabelText('Send message'));
+    await userEvent.click(screen.getByLabelText('Enviar mensaje'));
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Send message')).not.toBeDisabled();
+      expect(screen.getByLabelText('Enviar mensaje')).not.toBeDisabled();
     });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     // Optimistic bubble removed; nothing fabricated.
@@ -285,18 +287,18 @@ describe('chat send flow', () => {
 
     renderChat();
     await type('one');
-    await userEvent.click(screen.getByLabelText('Send message'));
+    await userEvent.click(screen.getByLabelText('Enviar mensaje'));
     await waitFor(() =>
       expect(screen.getByText('reply one')).toBeInTheDocument(),
     );
 
     await type('two');
-    await userEvent.click(screen.getByLabelText('Send message'));
+    await userEvent.click(screen.getByLabelText('Enviar mensaje'));
     await screen.findByRole('alert');
 
     // Next send must start a fresh conversation (POST /conversations).
     await type('three');
-    await userEvent.click(screen.getByLabelText('Send message'));
+    await userEvent.click(screen.getByLabelText('Enviar mensaje'));
     await waitFor(() =>
       expect(screen.getByText('fresh reply')).toBeInTheDocument(),
     );

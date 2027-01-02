@@ -41,17 +41,20 @@ export function WelcomeState() {
         id="welcome-heading"
         className="text-foreground max-w-md text-2xl font-semibold tracking-tight text-balance sm:text-3xl"
       >
-        ¡Hola! Aporto <span className="text-brand">claridad</span> a tus finanzas
-        personales.
+        ¡Hola! Aporto <span className="text-brand">claridad</span> a tus
+        finanzas personales.
       </h2>
 
       <p className="text-muted-foreground max-w-sm text-sm leading-relaxed text-pretty sm:text-base">
-        Cuéntame tus ingresos y gastos con tus palabras y te daré respuestas claras que puedes rastrear hasta los datos.
+        Cuéntame tus ingresos y gastos con tus palabras y te daré respuestas
+        claras que puedes rastrear hasta los datos.
       </p>
 
       {/* Friendly conversation starters — a gentle nudge, not a requirement. */}
       <div className="mt-1 flex w-full max-w-sm flex-col items-stretch gap-2.5">
-        <p className="text-muted-foreground text-xs font-medium">Prueba preguntando</p>
+        <p className="text-muted-foreground text-xs font-medium">
+          Prueba preguntando
+        </p>
         <ul className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-center">
           {SUGGESTIONS.map((suggestion) => (
             <li key={suggestion}>

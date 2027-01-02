@@ -23,8 +23,8 @@ export function AuthBrand() {
 
       {/* Brand line — the accessible name / focal copy of the auth screen. */}
       <h1 className="text-foreground max-w-sm text-2xl font-semibold tracking-tight text-balance sm:text-[1.75rem]">
-        Tu agente de IA que aporta <span className="text-brand">claridad</span> a tus
-        finanzas personales.
+        Tu agente de IA que aporta <span className="text-brand">claridad</span>{' '}
+        a tus finanzas personales.
       </h1>
     </div>
   );

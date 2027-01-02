@@ -200,11 +200,17 @@ design, and tasks; there is no separate framework/overview document.
   Strands/Bedrock, orchestration, tests) + DevOps (Web Function bootstrap +
   endpoint + execution role `bedrock:InvokeModel` only, no Amplify IAM); the frontend wiring is
   spec 4. Depends on specs 1 and 2 (implemented).
-- `frontend-v2-rewire` — **spec 4**: the frontend pointing at Cognito (auth), the
-  Amplify data API (data), and `/agent` (chat). Depends on specs 1, 2, and 3.
-  (Not written yet.)
-
-### Planned (backlog, not yet written)
-- `spending-summaries-and-trends`
-- `proactive-insights-and-alerts`
-- `deployment-docker-railway`
+- `frontend-v2-rewire` — **spec 4**: the frontend pointing at Cognito (auth) and
+  the agent service `/conversations` (chat). **Written as-built and implemented.**
+  Google sign-in gates the app via the Amplify SDK (spec 2); the chat talks to the
+  stateless agent (spec 3) over `POST /conversations` + `POST /conversations/:id/messages`
+  with the session's 15-min bearer JWT and a re-exchange-on-401. **Deviation from
+  the original one-line plan:** the frontend does **not** call the Amplify Data
+  API directly — the agent consumes it on the user's behalf (a cleaner split,
+  recorded in `design.md` Decision 2), so the realized targets are auth + chat,
+  not auth + data + chat. The v1 email/password auth surface (forms, client token
+  storage, client JWT parsing, email/password + password-reset API methods/types)
+  was removed in this spec. Requirements/design/tasks written (as-built);
+  `lint` + `build` green and `pnpm --dir app test` 21/21 green (the chat tests
+  were re-synced to the Spanish UI labels). Depends on specs 1, 2, and 3 (all
+  implemented).

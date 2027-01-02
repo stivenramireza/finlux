@@ -14,6 +14,7 @@ import {
 } from '../data-api/transaction.types.js';
 import { buildTransactionTools } from './tools/index.js';
 import { StrandsAgent } from './strands-agent.js';
+import type { ModelProvider } from './model-provider.js';
 import type { AgentMessage } from './agent-runner.js';
 
 const USER_ID = 'sub-abc-123';
@@ -127,13 +128,18 @@ function buildAgent(
   script: ScriptedTurn[],
   client: DataApiClient,
 ): StrandsAgent {
+  // The agent reaches its LLM through a ModelProvider (see model-provider.ts).
+  // In tests we inject a fake provider whose createModel() returns the scripted
+  // Model, so the REAL Strands Agent tool loop runs end to end without any live
+  // Bedrock/Gemini call.
+  const provider: ModelProvider = {
+    name: 'bedrock',
+    createModel: () => new ScriptedModel(script),
+  };
   return new StrandsAgent(
     {
-      region: 'us-east-2',
-      modelId: 'fake-model',
-      maxTokens: 256,
+      provider,
       systemPrompt: 'test system prompt',
-      model: new ScriptedModel(script),
     },
     buildTransactionTools(client),
   );

@@ -1,8 +1,4 @@
-import {
-  Agent,
-  FunctionTool,
-  type ToolList,
-} from '@strands-agents/sdk';
+import { Agent, FunctionTool, type ToolList } from '@strands-agents/sdk';
 import type {
   Model,
   ToolContext as StrandsToolContext,

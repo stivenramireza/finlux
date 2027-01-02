@@ -175,6 +175,16 @@ Engineer**. The **Frontend Engineer does nothing here** — spec 4
     e2e. **Still missing (optional polish):** a JWT-guard 401 unit spec and
     `chat`/`conversation` service unit specs — the e2e covers these paths at
     integration level. Gate green: lint/format/build/**75 unit** + **10 e2e**._
+  - _**Test drift — found and FIXED (2027):** the unit suite had drifted out of
+    sync with a later `ModelProvider`/`env` refactor; `pnpm --dir agent test` was
+    failing 20 unit tests across `agent/src/agent/strands-agent.spec.ts`,
+    `agent/src/auth/jwt-auth.guard.spec.ts`, and
+    `agent/src/chat/chat.service.spec.ts`. Resolved by updating those specs to
+    the current contract (the strands-agent spec now injects a fake
+    `ModelProvider` whose `createModel()` returns a scripted `Model`; the guard
+    spec uses a fixed `AMPLIFY_BACKEND_URL`; the chat-service spec provides
+    `AGENT_CONTEXT_MAX_MESSAGES`). Tests only — no production change, no real bug.
+    Current gate: **lint/format:check/build green, 99 unit + 10 e2e pass.**_
   - _Requirements: 1.1, 1.3, 2.2, 3.2, 5.1 · Design: Testing strategy_
 
 - [ ] 10. Backend empirical verification (preview)

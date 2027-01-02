@@ -12,12 +12,12 @@
  * Bearer header. URL + publishable key are client-safe (the key only grants
  * `anon`); they are inlined at build time from NEXT_PUBLIC_* env vars.
  */
-import { createClient } from "@aws-amplifygen3/backend-client-js";
+import { createClient } from '@aws-amplifygen3/backend-client-js';
 
 export const AMPLIFY_BACKEND_URL =
-  process.env.NEXT_PUBLIC_AMPLIFY_BACKEND_URL ?? "";
+  process.env.NEXT_PUBLIC_AMPLIFY_BACKEND_URL ?? '';
 export const AMPLIFY_BACKEND_PUBLISHABLE_KEY =
-  process.env.NEXT_PUBLIC_AMPLIFY_BACKEND_PUBLISHABLE_KEY ?? "";
+  process.env.NEXT_PUBLIC_AMPLIFY_BACKEND_PUBLISHABLE_KEY ?? '';
 
 /** True when both the backend URL and publishable key are configured. */
 export function isAmplifyConfigured(): boolean {
@@ -34,15 +34,12 @@ let client: ReturnType<typeof createClient> | null = null;
 export function getAmplifyClient(): ReturnType<typeof createClient> {
   if (!isAmplifyConfigured()) {
     throw new Error(
-      "Amplify backend is not configured: set NEXT_PUBLIC_AMPLIFY_BACKEND_URL " +
-        "and NEXT_PUBLIC_AMPLIFY_BACKEND_PUBLISHABLE_KEY (see app/.env.example).",
+      'Amplify backend is not configured: set NEXT_PUBLIC_AMPLIFY_BACKEND_URL ' +
+        'and NEXT_PUBLIC_AMPLIFY_BACKEND_PUBLISHABLE_KEY (see app/.env.example).',
     );
   }
   if (!client) {
-    client = createClient(
-      AMPLIFY_BACKEND_URL,
-      AMPLIFY_BACKEND_PUBLISHABLE_KEY,
-    );
+    client = createClient(AMPLIFY_BACKEND_URL, AMPLIFY_BACKEND_PUBLISHABLE_KEY);
   }
   return client;
 }

@@ -35,7 +35,10 @@ export function AuthScreen() {
             {isRedirecting ? 'Redirigiendo…' : 'Continuar con Google'}
           </button>
 
-          <p role="alert" className="text-brand text-center text-sm font-medium">
+          <p
+            role="alert"
+            className="text-brand text-center text-sm font-medium"
+          >
             {error}
           </p>
         </div>
