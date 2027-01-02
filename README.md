@@ -12,13 +12,20 @@ financial advice; it brings clarity, not risk.
 
 ![Finlux Agent](docs/finlux_agent.png)
 
+> **Architecture v2.0.0 (AWS).** Finlux runs on AWS Amplify Gen 3 (web hosting,
+> Google-only sign-in, and a managed PostgreSQL data backend with row-level
+> security) plus a stateless agent on AWS Lambda (Strands Agents + Amazon
+> Bedrock). This README documents that v2 architecture. The earlier v1 stack
+> (self-hosted NestJS + TypeORM + Mastra/Gemini + email-password auth on
+> Railway) is superseded; its specs remain under `.kiro/specs/` as history.
+
 ---
 
 ## Table of contents
 - [What Finlux does](#what-finlux-does)
 - [Agentic architecture](#agentic-architecture)
   - [The turn, end to end](#the-turn-end-to-end)
-  - [The MCP tool boundary](#the-mcp-tool-boundary)
+  - [The tool boundary](#the-tool-boundary)
   - [Token-handling security](#token-handling-security)
   - [Guardrails and non-goals](#guardrails-and-non-goals)
 - [System overview](#system-overview)
@@ -59,58 +66,60 @@ data as sensitive PII.
 
 ## Agentic architecture
 
-The heart of Finlux is a **tool-using LLM agent** orchestrated by
-[Mastra](https://mastra.ai/) with a **Google Gemini** model (via the
-`@ai-sdk/google` provider). The agent reasons over the user's finances **only
-through tools** — it has **no direct database access** to transactions. Those
-tools are exposed by an **in-process MCP (Model Context Protocol) server** whose
-handlers are **HTTP clients of the transaction REST API**, forwarding the
-caller's JWT so the API remains the single authority on who owns what.
+The heart of Finlux is a **tool-using LLM agent** built on
+[Strands Agents](https://strandsagents.com/) and served by **Amazon Bedrock**
+(a `us.` inference profile; the model backend is switchable to Google Gemini via
+config). The agent reasons over the user's finances **only through tools** — it
+has **no direct database access**. Those tools are **clients of the Amplify Data
+API** (PostgREST), forwarding the caller's JWT so that the **database's
+row-level security (RLS)** remains the single authority on who owns what.
 
 ### The turn, end to end
 
 ```
-Browser (Next.js chat)
+Browser (Next.js on Amplify Hosting)
+  │  sign in with Google (Amplify SDK) → session cookie → 15-min JWT
   │  POST /conversations  or  /conversations/:id/messages   (Authorization: Bearer <JWT>)
   ▼
-ChatController ──► ChatService ──► ConversationService  ── persists user + agent turns (TypeORM)
-                        │                                   (messages.content encrypted at rest)
-                        ▼
-                  AgentService.runTurn(userId, jwt, messages)
-                        │   builds a server-side RequestContext { userId, accessToken }
-                        ▼
-                  Finlux Mastra Agent  (Gemini model + system prompt + tools)
-                        │   decides which tool(s) to call
-                        ▼
-                  In-process MCP tools  (list / get / create / update / delete /
-                        │                summarize transactions, get-current-date)
-                        ▼
-                  TransactionApiClient  ──HTTP──►  GET/POST/PUT/DELETE /transactions
-                        with Authorization: Bearer <caller JWT>        │
-                                                                       ▼
-                                      TransactionsController ─► TransactionsService ─► PostgreSQL
-                        ◄── grounded tool results (decrypted, user-scoped) ──┘
-                        ▼
-                  Agent composes a grounded, plain-text reply
-                        ▼
-ChatService persists the agent turn and returns { conversation, messages }
+Agent service  (stateless NestJS on an AWS Lambda Web Function)
+  JwtAuthGuard  ── verifies the JWT offline against Amplify JWKS (fail-fast), extracts `sub`
+        │
+        ▼
+  ChatController ──► ChatService ──► ConversationService ── persists turns via the Data API
+        │
+        ▼
+  AgentService.runTurn(userId, jwt, messages)
+        │   builds a server-side invocationState { userId, accessToken }
+        ▼
+  Strands Agent  (Bedrock model + system prompt + tools)
+        │   decides which tool(s) to call
+        ▼
+  Transaction tools  (list / get / create / update / delete / summarize, get-current-date)
+        │
+        ▼
+  DataApiClient  ──HTTPS──►  Amplify Data API  /rest/transactions|conversations|messages
+        with  apikey: <publishable key>  +  Authorization: Bearer <caller JWT>
+                                                    │  row-level security (auth.uid() = sub)
+                                                    ▼
+                                          managed PostgreSQL
+        ◄── grounded, user-scoped tool results ──┘
+        ▼
+  Agent composes a grounded, plain-text reply; an egress guardrail scrubs any JWT-shaped string
+        ▼
+ChatService persists the user + agent turns and returns { conversation, messages }
   ▲
 Browser renders the live conversation
 ```
 
-### The MCP tool boundary
-- **Why MCP, in-process.** The agent's transaction capabilities are declared as
-  MCP tools on an in-process MCP server mounted inside the NestJS backend (one
-  deployment). This keeps the toolset a clean, auditable **allowlist** and keeps
-  the agent decoupled from persistence.
-- **No direct DB access.** Tool handlers do **not** inject `TransactionsService`
-  or a repository. They call the **transaction HTTP API** (`/transactions`) as a
-  client. So every read/write the agent performs goes through the exact same
-  authenticated, user-scoped REST surface a normal client would use.
-- **The API is the ownership authority.** Each tool forwards the caller's JWT as
-  `Authorization: Bearer`; the API resolves the owner from that token
-  (`@CurrentUser('userId')`) and scopes every query to that user. The agent
-  cannot reach another user's data even if the model tried.
+### The tool boundary
+- **No direct DB access.** Tool handlers do not hold a database connection; they
+  call the **Amplify Data API** (`/rest/...`, PostgREST) as HTTP clients. Every
+  read/write goes through the same authenticated, RLS-enforced surface.
+- **The database is the ownership authority.** Each request forwards the caller's
+  JWT (`Authorization: Bearer`) plus the publishable `apikey`; PostgREST runs as
+  the `authenticated` role and RLS scopes every row to `auth.uid()` (= the JWT
+  `sub`). The agent cannot reach another user's data even if the model tried, and
+  the agent service **never** uses a role that bypasses RLS.
 - **Tools available to the agent:** `list-transactions`, `get-transaction`,
   `create-transaction` (the only write path, gated behind explicit
   confirmation), `update-transaction`, `delete-transaction`,
@@ -121,15 +130,15 @@ Browser renders the live conversation
 The caller's JWT is a first-party credential; two layers protect it:
 
 - **Layer 1 — the token never enters the model's domain.** The `userId` and JWT
-  travel only via a server-side `RequestContext`; they are never a tool input
-  field, never in a tool result, never in the system prompt, and never logged.
-  An **egress guardrail** scrubs any JWT-shaped string from the agent's final
-  reply as defense-in-depth.
+  travel only via Strands' server-side `invocationState`; they are never a tool
+  input field, never in a tool result, never in the system prompt, and never
+  logged. An **egress guardrail** scrubs any JWT-shaped string from the agent's
+  final reply as defense-in-depth.
 - **Layer 3 — the token can only reach its destination.** The HTTP client builds
-  every request from a configured base URL plus hard-coded path templates and
-  validated params, and enforces a host allowlist before attaching the bearer
-  header — so a bug or prompt injection can't exfiltrate the token to another
-  host.
+  every request from a configured base URL (the Amplify backend) plus hard-coded
+  path templates and validated params, and enforces a host allowlist before
+  attaching the bearer header — so a bug or prompt injection can't exfiltrate the
+  token to another host.
 
 ### Guardrails and non-goals
 Encoded in the agent's system prompt and enforced structurally by the tool
@@ -153,24 +162,33 @@ allowlist:
 
 ## System overview
 
-Two independent apps in one monorepo:
+Two apps in one monorepo, plus the Amplify-managed backend (auth + data):
 
-- **Backend** (`agent/`) — NestJS API + the agentic layer. Feature modules:
-  - `auth` — registration, login, JWT, route guard, `@CurrentUser`.
-  - `users`, `transactions` — user-scoped persistence + the transaction REST API.
-  - `chat` — conversation/message persistence and the chat endpoints.
-  - `agent` — the Mastra/Gemini agent, system prompt, and egress guardrail.
-  - `mcp` — the in-process MCP server, the transaction tools, and the HTTP
-    `TransactionApiClient`.
-  - `crypto` — at-rest field encryption (transformer + blind index).
-  - `database` — TypeORM data source, modules, migrations, transformers.
-- **Frontend** (`app/`) — Next.js (App Router) chat UI:
+- **Web client** (`app/`) — Next.js (App Router) chat UI and the Amplify Gen 3
+  project root (`app/amplify.jsonc` defines the backend; SQL migrations under
+  `app/migrations/`). It talks to exactly two backends: **Amplify** (Google
+  sign-in) and the **agent service** (chat). It does **not** call the Data API
+  directly — the agent consumes it on the user's behalf.
   - `components/chat` — chat shell, message list/bubbles, input, pending/typing
     indicator, error notice, welcome state.
-  - `components/auth` — login/registration screen, logout, gated home route.
-  - `lib/auth` — `AuthProvider`, shared authenticated API client (`authedFetch`,
-    bearer token, global `401 → return to auth`), token storage.
+  - `components/auth` — branded Google sign-in screen, sign-out, gated home route.
+  - `lib/amplify-auth` — the Amplify client + Google sign-in / session / token /
+    sign-out operations (token mode; the SDK owns the session).
+  - `lib/auth` — `AuthProvider`, the shared authenticated API client
+    (`authedFetch`, bearer token, re-exchange on `401`).
   - `lib/chat` — `ChatProvider` + a typed `ChatApi` over the shared client.
+- **Agent service** (`agent/`) — a stateless NestJS HTTP app deployed as an AWS
+  Lambda Web Function. Feature modules:
+  - `auth` — the JWKS-verifying JWT guard (offline verify + forward), `@CurrentUser`.
+  - `data-api` — the PostgREST `DataApiClient` (the only data path) + error mapping.
+  - `agent` — the Strands agent, the model provider (Bedrock/Gemini), the system
+    prompt, the transaction tools, and the egress guardrail.
+  - `chat` — the `/conversations` endpoints + turn orchestration, with
+    conversation/message persistence via the Data API.
+- **Amplify Gen 3 backend** — Google-only Cognito sign-in and a managed
+  PostgreSQL data backend (`transactions`, `conversations`, `messages`) exposed
+  over the PostgREST Data API with owner-only RLS. Schema lives in
+  `app/migrations/*.sql`.
 
 ---
 
@@ -178,17 +196,17 @@ Two independent apps in one monorepo:
 
 | Area | Choice |
 |------|--------|
-| Language | TypeScript (backend + frontend) |
+| Language | TypeScript (web client + agent) |
 | Runtime | Node.js 24.22.1 |
 | Package manager | pnpm 12.15.0 (pinned; never npm/yarn) |
-| Backend | NestJS 12 (ESM) |
-| Database | PostgreSQL 18.6 |
-| ORM | TypeORM (migrations; `synchronize: false`) |
-| AI orchestration | Mastra (v1+) |
-| LLM provider | Google Gemini via `@ai-sdk/google` |
-| Agent tools | in-process MCP server (`@mastra/mcp`) + `zod` schemas |
-| Auth | email + bcrypt, 1h JWT access token (passport-jwt) |
-| Frontend | Next.js 16 (App Router), React 19, Tailwind CSS v4 |
+| Web hosting | AWS Amplify Gen 3 (Next.js 16, App Router, React 19, Tailwind v4) |
+| Auth | Amplify Gen 3 Cognito, **Google sign-in only** (7-day cookie → 15-min JWT, no refresh) |
+| Data backend | Amplify-managed PostgreSQL + PostgREST Data API, owner-only RLS |
+| Agent service | NestJS 12 (ESM) on an AWS Lambda Web Function, region us-east-2 |
+| AI framework | [Strands Agents](https://strandsagents.com/) (`@strands-agents/sdk`) |
+| LLM provider | Amazon Bedrock (a `us.` inference profile); switchable to Google Gemini via `AGENT_PROVIDER` |
+| Agent tools | in-process tools over the Amplify Data API + `zod` schemas |
+| IaC | AWS CDK (TypeScript) for the Lambda Web Function + execution role |
 | Tests | Vitest (unit + e2e), supertest, React Testing Library |
 
 ---
@@ -201,10 +219,13 @@ finlux/
 │   ├── specs/             # per-feature requirements → design → tasks
 │   ├── steering/          # persistent project rules & context
 │   └── skills/            # reusable procedures (migrations, dev stack, UI design)
-├── agent/               # NestJS API + agentic layer
-│   └── src/{auth,users,transactions,chat,agent,mcp,crypto,database}
-├── app/                 # Next.js chat UI
-│   └── src/{app,components/{chat,auth},lib/{auth,chat}}
+├── agent/                 # stateless NestJS agent service (Lambda Web Function)
+│   ├── src/{auth,data-api,agent,chat}
+│   └── infra/             # AWS CDK stack (Web Function + execution role)
+├── app/                   # Next.js chat UI + Amplify Gen 3 project root
+│   ├── amplify.jsonc      # Amplify app + backend (Google-only auth)
+│   ├── migrations/        # Data backend SQL migrations (tables + RLS)
+│   └── src/{app,components/{chat,auth},lib/{amplify-auth,auth,chat}}
 ├── docs/                  # assets (logo)
 └── README.md
 ```
@@ -213,44 +234,52 @@ finlux/
 
 ## Data model
 
-Minimal and user-scoped. Table names are `snake_case` plural; schema is managed
-by versioned TypeORM migrations.
+Minimal and user-scoped, in the Amplify-managed PostgreSQL. Table names are
+`snake_case` plural; the schema and its RLS policies are managed by versioned SQL
+migrations under `app/migrations/` (each table's DDL, indexes, RLS, and grants in
+one file).
 
-- **`users`** — identity that anchors and isolates all data. Stores a bcrypt
-  password hash; `email`/`display_name` are encrypted at rest; a deterministic
-  `email_bidx` provides case-insensitive uniqueness and login lookup.
-- **`transactions`** — a recorded income or expense owned by one user: precise
-  `numeric(19,4)` `amount` (handled as a decimal **string**, never a float),
-  `type` (`income`|`expense`), `currency` (`COP`|`USD`), `date`, and an
-  encrypted `description`.
-- **`sessions`** — audit-only login record (stores a SHA-256 hash of the issued
-  JWT, never the raw token).
-- **`conversations`** / **`messages`** — the agent's own chat memory; a
-  message's `content` (both user and agent turns) is encrypted at rest.
+- **`transactions`** — a recorded income or expense owned by one user:
+  `user_id` (the Cognito `sub`, server-assigned via `DEFAULT auth.uid()`),
+  exact `numeric(19,2)` `amount` (> 0), `type` (`income`|`expense`), `currency`
+  (`COP`|`USD`), `date`, `description`. Full CRUD.
+- **`conversations`** — a chat thread owned by one user (`user_id`, `title`,
+  `created_at`). **Immutable** (create/read only).
+- **`messages`** — a turn within a conversation (`role` `user`|`agent`,
+  `content`, `created_at`); ownership inherited from the conversation via the FK
+  and RLS. **Immutable** (read/create only).
+
+Identity comes from Amplify Google sign-in: the JWT `sub` is the canonical user
+id (`= auth.uid() = user_id`), server-asserted, never supplied by the client.
 
 ---
 
 ## Security
-- **Per-user isolation** everywhere: every transaction query is scoped by the
-  authenticated `userId`; "not found" and "not owned" are indistinguishable
-  (`404`) so other users' data is never disclosed.
-- **Encryption at rest** of sensitive PII (`users.email`, `users.display_name`,
-  `messages.content`, `transactions.description`) with AES-256-GCM via a
-  transparent TypeORM transformer; the email uses an HMAC **blind index** for
-  lookup/uniqueness without storing plaintext. Two separate keys
-  (`ENCRYPTION_KEY`, `BIDX_KEY`), validated fail-fast at startup.
-- **Credentials** stored only as bcrypt hashes; tokens/keys/plaintext PII are
-  never logged.
-- **Authentication** uses a stateless, access-only JWT (no refresh). Its
-  lifetime is configurable via `JWT_EXPIRES_IN` — **5 minutes in production**
-  (short-lived by design for a finance app), defaulting to 1h in local dev.
-  Logout is client-side (the token is discarded); a `sessions` row stores only a
-  SHA-256 hash of the issued token for audit.
+- **Per-user isolation is enforced in the database (RLS)**, not in app code:
+  every Data API request runs as the `authenticated` role with `auth.uid()` =
+  the JWT `sub`, so a user only ever reaches their own rows. "Not found" and
+  "not owned" are indistinguishable (an empty result / `404`), so other users'
+  data is never disclosed. The agent service **never** uses a role that bypasses
+  RLS.
+- **Google-only sign-in** via Amplify Cognito. The session is a 7-day cookie
+  exchanged for a short-lived **15-minute JWT** (no refresh); the client never
+  stores the raw token — it asks the SDK for a fresh one before each request, and
+  re-exchanges on `401`. There is no Finlux-managed password.
+- **Encryption at rest** is provided by the managed platform; no application-level
+  field encryption in v2.
+- **The JWT guard verifies offline** against the Amplify JWKS (issuer/expiry) as
+  fail-fast, then **forwards** the token to the Data API — the Data API + RLS
+  remains the authority.
+- **Token-handling** (Layers 1 & 3 above): the JWT is never a model input, never
+  in a tool result/prompt/log, is egress-scrubbed from replies, and can only be
+  sent to the configured Amplify host.
 - **Validation** via a global `ValidationPipe` (`whitelist` +
-  `forbidNonWhitelisted`); parameterized access via TypeORM (no raw SQL on user
-  input).
+  `forbidNonWhitelisted`); all data access is parameterized PostgREST (no raw
+  SQL on user input).
 - Secrets come from the environment by key name and are never committed
-  (`.env` is git-ignored; `.env.example` documents the keys).
+  (`.env` is git-ignored; `.env.example` documents the keys). The Amplify
+  publishable key is an anon-scoped key, not a secret; Bedrock access is via the
+  Lambda execution role (no keys in env).
 
 ---
 
@@ -258,9 +287,11 @@ by versioned TypeORM migrations.
 
 ### Prerequisites
 - Node.js **24.22.1** and pnpm **12.15.0** (`corepack enable` to get pnpm).
-- A running **PostgreSQL 18.x** with a `finlux` database. For local dev a Docker
-  container named `postgres` exposing `5432` is assumed.
-- A Google Generative AI API key (for the agent).
+- An **AWS account** (region **us-east-2**) with an Amplify Gen 3 app, a Google
+  OAuth client wired into `backend.auth`, and **Amazon Bedrock model access**
+  enabled for the chosen `us.` inference profile. (For the Gemini backend
+  instead, a Google Generative AI API key.)
+- The Amplify CLI (`aws amplifygen3`) for the data backend / local stack.
 
 ### 1. Install dependencies
 ```bash
@@ -272,51 +303,55 @@ pnpm --dir app install
 Copy the examples and fill in real values (never commit `.env`):
 ```bash
 cp agent/.env.example agent/.env
-# create app/.env with NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
+cp app/.env.example app/.env
 ```
 See [Configuration](#configuration) for the required keys.
 
-### 3. Create the database schema
-```bash
-pnpm --dir agent migration:run
-```
+### 3. Apply the data backend schema
+From the Amplify project root (`app/`), create and apply the SQL migrations
+(tables + indexes + RLS + grants). Run every `aws amplifygen3 ...` command from
+`app/`.
 
-### 4. Run both apps (dev)
+### 4. Run locally (dev)
 ```bash
-pnpm --dir agent start:dev   # NestJS on http://localhost:8000
-pnpm --dir app dev           # Next.js on http://localhost:3000
+pnpm --dir agent start:dev   # NestJS agent on http://localhost:8000
+pnpm --dir app dev           # Next.js web client on http://localhost:3000
 ```
-Open http://localhost:3000, register, and start chatting with the agent.
+Open http://localhost:3000, sign in with Google, and start chatting with the
+agent.
 
-> Tip: the `run-dev-stack` skill under `.kiro/skills/` documents the exact
-> local wiring (ports, CORS, env) used for manual testing.
+> Tip: the `run-dev-stack` skill under `.kiro/skills/` documents the local
+> wiring (ports, CORS, env) used for manual testing.
 
 ---
 
 ## Configuration
 
-**Backend (`agent/.env`)** — see `agent/.env.example` for the full list:
+**Agent service (`agent/.env`)** — see `agent/.env.example` for the full list:
 
 | Key | Purpose |
 |-----|---------|
-| `PORT` | API port (default 8000) |
-| `CORS_ORIGIN` | comma-separated allowlist of frontend origins |
-| `DATABASE_URL` | PostgreSQL connection string |
-| `JWT_SECRET`, `JWT_EXPIRES_IN` | JWT signing secret and lifetime (default 1h; **5m in production**) |
-| `BCRYPT_SALT_ROUNDS` | bcrypt cost factor |
-| `ENCRYPTION_KEY` | 32-byte base64 AES-256-GCM key (at-rest encryption) |
-| `BIDX_KEY` | 32-byte base64 HMAC key (email blind index) |
-| `GOOGLE_GENERATIVE_AI_API_KEY` | Gemini provider key |
-| `AGENT_MODEL_ID` | Gemini model id |
+| `HOST`, `PORT` | local HTTP bind (on Lambda, `AWS_LAMBDA_HTTP_ENDPOINT` is used) |
+| `CORS_ORIGIN` | comma-separated allowlist of web-client origins |
+| `AMPLIFY_BACKEND_URL` | Amplify backend base URL (the Data API host + JWKS/issuer) |
+| `AMPLIFY_BACKEND_PUBLISHABLE_KEY` | `apikey` sent on every Data API call (not secret) |
+| `AGENT_PROVIDER` | `bedrock` (default) or `gemini` |
+| `BEDROCK_MODEL_ID` | Bedrock `us.` inference-profile id (when `bedrock`) |
+| `GEMINI_API_KEY`, `GEMINI_MODEL_ID` | Google Gemini model (when `gemini`) |
+| `AGENT_MAX_TOKENS` | explicit max tokens per model call |
 | `AGENT_CONTEXT_MAX_MESSAGES` | prior turns passed to the agent as context |
-| `TRANSACTION_API_BASE_URL` | base URL the MCP tools call (the app's own `/transactions`) |
 | `AGENT_TIME_ZONE` | IANA tz for resolving "today" |
+| `AWS_REGION` | us-east-2 (locally; the Lambda runtime provides it in deploy) |
+| `AGENT_TIMEOUT_SECONDS`, `AGENT_RATE_LIMIT`, `AGENT_MAX_ENVIRONMENTS`, `AGENT_MAX_CONCURRENCY_PER_ENV`, `AGENT_LOG_RETENTION_DAYS` | Lambda Web Function endpoint controls (used by the CDK stack) |
 
-**Frontend (`app/.env`)**:
+**Web client (`app/.env`)** — see `app/.env.example`:
 
 | Key | Purpose |
 |-----|---------|
-| `NEXT_PUBLIC_API_BASE_URL` | backend base URL (inlined at build time) |
+| `NEXT_PUBLIC_API_BASE_URL` | agent service base URL (the chat target) |
+| `NEXT_PUBLIC_AMPLIFY_BACKEND_URL` | Amplify backend URL (auth) |
+| `NEXT_PUBLIC_AMPLIFY_BACKEND_PUBLISHABLE_KEY` | Amplify publishable key (auth; anon-scoped) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth client for `backend.auth` |
 
 ---
 
@@ -324,30 +359,38 @@ Open http://localhost:3000, register, and start chatting with the agent.
 
 Run per app with `pnpm --dir agent <script>` / `pnpm --dir app <script>`:
 
-| Script | Backend | Frontend |
-|--------|---------|----------|
+| Script | Agent | Web client |
+|--------|-------|------------|
 | dev | `start:dev` | `dev` |
 | build | `build` | `build` |
 | lint | `lint` / `lint:fix` | `lint` / `lint:fix` |
 | format | `format` / `format:check` | `format` / `format:check` |
 | unit tests | `test` | `test` |
 | e2e tests | `test:e2e` | — |
-| migrations | `migration:run` / `migration:revert` / `migration:show` / `migration:generate` | — |
+
+Data backend migrations are managed with the `aws amplifygen3` CLI from `app/`
+(see the `create-orm-migration` / Amplify notes in `.kiro/`). The agent
+infrastructure is provisioned with AWS CDK under `agent/infra/`.
 
 ---
 
 ## Deployment
 
-Both apps ship as **multi-stage Docker images** (`agent/Dockerfile`,
-`app/Dockerfile`) targeting Railway:
-- Pinned Node + pnpm (via corepack), build and runtime stages, non-root user.
-- Backend runtime is the compiled `dist/` + production `node_modules`
-  (`node dist/main.js`); the frontend uses Next.js **standalone** output.
-- `NEXT_PUBLIC_API_BASE_URL` must be supplied as a **build arg** (it is inlined
-  into the client bundle at build time).
-- Provide all backend env vars (including `ENCRYPTION_KEY`, `BIDX_KEY`,
-  `DATABASE_URL`, `JWT_SECRET`, the Gemini key) in the platform environment, and
-  run migrations (`migration:run`) as part of the release.
+- **Web client + backends → AWS Amplify Gen 3.** `app/` is the Amplify project
+  root (`app/amplify.jsonc`), connected to GitHub: a push to `develop` deploys
+  the `preview` environment. Amplify hosts the Next.js site, the Google-only
+  Cognito sign-in, and the managed PostgreSQL data backend (schema from
+  `app/migrations/*.sql`). Region **us-east-2**.
+- **Agent service → AWS Lambda Web Function.** `agent/` is a stateless NestJS
+  HTTP server that starts on module import and listens on
+  `AWS_LAMBDA_HTTP_ENDPOINT`. It is provisioned with **AWS CDK** (`agent/infra/`):
+  a Web Function (`ApplicationManaged` auth, managed HTTPS endpoint) plus an
+  execution role scoped to `bedrock:InvokeModel` for the model/inference-profile
+  ARN (no Amplify IAM — the Data API uses `apikey` + JWT). Health route:
+  `GET /health`.
+- Supply the agent env vars (the Amplify backend URL + publishable key, the
+  model id, CORS origin) to the function; the web client needs its
+  `NEXT_PUBLIC_*` values at build time.
 
 ---
 
@@ -355,28 +398,24 @@ Both apps ship as **multi-stage Docker images** (`agent/Dockerfile`,
 
 Finlux is built feature-by-feature with **Kiro specs** under `.kiro/specs/`.
 Each feature moves through `requirements.md` → `design.md` → `tasks.md`.
-Implemented features:
+
+**v2 (current) — AWS Amplify + Lambda:**
 
 | Spec | What it delivers |
 |------|------------------|
-| `data-model-and-persistence` | `users`/`transactions` tables, user-scoped services, migrations |
-| `user-authentication` | register/login, bcrypt, 1h JWT, guard + `@CurrentUser`, audit `sessions` |
-| `transaction-http-api` | authenticated REST CRUD for the caller's transactions |
-| `conversational-agent-backend` | the chat endpoints + Mastra/Gemini agent + in-process MCP tools (HTTP clients of the transaction API, JWT propagation) |
-| `agentic-chat-layout` | the static chat UI (shell, bubbles, input, brand) |
-| `frontend-auth-integration` | gated home route, session, shared API client, global 401 |
-| `frontend-chat-integration` | the live chat wired to the agent endpoints |
-| `pii-encryption-at-rest` | AES-256-GCM field encryption + email blind index |
+| `amplify-data-backend` | the v2 data (transactions/conversations/messages) in managed Postgres with owner-only RLS over the Data API |
+| `amplify-auth-cognito` | Google-only sign-in; the JWT `sub` as the canonical identity; 7-day cookie → 15-min JWT |
+| `agent-service-strands-fargate` | the stateless agent on a Lambda Web Function (Strands + Bedrock), tools as Data API clients forwarding the JWT |
+| `frontend-v2-rewire` | the web client wired to Google sign-in + the agent `/conversations`; v1 auth code removed (as-built) |
 
-Specced but **not yet implemented**:
-
-| Spec | What it will deliver |
-|------|----------------------|
-| `api-documentation-openapi` | OpenAPI/Swagger docs for the HTTP API (requirements, design, and tasks written) |
+**v1 (superseded; kept as history):** `data-model-and-persistence`,
+`user-authentication`, `transaction-http-api`, `conversational-agent-backend`,
+`agentic-chat-layout`, `frontend-auth-integration`, `frontend-chat-integration`,
+`pii-encryption-at-rest`. Specced but not implemented:
+`api-documentation-openapi`.
 
 Cross-cutting rules live in `.kiro/steering/` (product, tech, structure) and
-reusable procedures in `.kiro/skills/` (ORM migrations, running the dev stack,
-UI design).
+reusable procedures in `.kiro/skills/`.
 
 ---
 
@@ -392,9 +431,9 @@ Contributions are welcome. A few conventions keep the project consistent:
 - Before opening a pull request, make the per-app gate pass:
   ```bash
   pnpm --dir agent lint && pnpm --dir agent format:check && pnpm --dir agent build && pnpm --dir agent test
-  pnpm --dir app lint && pnpm --dir app build
+  pnpm --dir app lint && pnpm --dir app build && pnpm --dir app test
   ```
-  Run `pnpm --dir agent test:e2e` where a PostgreSQL instance is reachable.
+  Run `pnpm --dir agent test:e2e` as well (it mocks the model).
 - Keep commits focused and descriptive. Never commit secrets — `.env` is
   git-ignored; document new keys in the relevant `.env.example`.
 
@@ -406,8 +445,8 @@ Contributions are welcome. A few conventions keep the project consistent:
   privately to the maintainer (see the repository owner / git history for
   contact), and allow time for a fix before any disclosure.
 - See the [Security](#security) section above for the measures already in place
-  (per-user isolation, at-rest encryption with a blind index, bcrypt, fail-fast
-  key validation, parameterized access).
+  (RLS-enforced per-user isolation, offline JWT verification + forwarding,
+  Layer 1/3 token handling, parameterized Data API access).
 
 ## License
 
